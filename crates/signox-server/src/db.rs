@@ -44,6 +44,8 @@ fn prepare(conn: &mut Connection) -> Result<(), Box<dyn std::error::Error>> {
     conn.pragma_update(None, "synchronous", "FULL")?;
     conn.pragma_update(None, "foreign_keys", true)?;
     conn.pragma_update(None, "cache_size", -2048)?;
+    // The container has no writable directory for temporary files.
+    conn.pragma_update(None, "temp_store", "MEMORY")?;
     conn.set_prepared_statement_cache_capacity(64);
 
     let applied: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;

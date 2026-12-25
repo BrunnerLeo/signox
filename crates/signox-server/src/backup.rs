@@ -99,6 +99,7 @@ pub fn create(data_dir: &Path, target: &Path) -> Outcome<usize> {
     Connection::open_with_flags(&source, OpenFlags::SQLITE_OPEN_READ_WRITE)
         .and_then(|c| {
             c.busy_timeout(std::time::Duration::from_secs(30))?;
+            c.pragma_update(None, "temp_store", "MEMORY")?;
             c.execute("VACUUM INTO ?1", [copy.to_string_lossy()])
         })
         .map_err(at(&source))?;
