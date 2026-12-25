@@ -1,0 +1,198 @@
+# Installation
+
+## Requirements
+
+- Docker Engine with Compose v2 (2.24 or newer) on Linux, amd64 or arm64
+- About 256 MB of memory and enough disk space for your media
+- Displays with Android 8.0 or newer that reach the server over the network
+
+Building the image downloads the Rust and Node base images and packages. After
+that, Signox needs no connection to the internet.
+
+## CMS with Docker Compose
+
+```sh
+cp .env.example .env          # optional, see below
+mkdir -p backups && sudo chown 10001 backups
+docker compose up -d --build
+docker compose ps             # "healthy" after a few seconds
+```
+
+Without `SIGNOX_ADMIN_PASSWORD`, the log contains a setup code. Open the
+dashboard, enter the code and choose a username and password:
+
+```sh
+docker compose logs cms | grep "setup code"
+```
+
+The database and media are in the volume `signox_data`, backups go to
+`./backups`. `docker compose down` keeps both; `down -v` deletes the volume.
+
+### Configuration
+
+Compose reads these from `.env`. The server itself reads the variables without
+Docker as well.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `SIGNOX_BIND`, `SIGNOX_PORT` | `0.0.0.0`, `8080` | Address and port on the host (Compose only) |
+| `SIGNOX_ADMIN_USERNAME` | `admin` | Name for the first administrator |
+| `SIGNOX_ADMIN_PASSWORD` | – | Creates the administrator on the first start; ignored later |
+| `SIGNOX_ADMIN_PASSWORD_FILE` | – | The same from a file, e.g. a Docker secret |
+| `SIGNOX_SECURE_COOKIES` | on with TLS | Must be `true` when browsers use HTTPS |
+| `SIGNOX_TRUST_PROXY` | `false` | Take client addresses from `X-Forwarded-For` |
+| `SIGNOX_MAX_UPLOAD_MB` | `4096` | Largest file |
+| `SIGNOX_MIN_FREE_MB` | `512` | Uploads stop when less disk space would remain |
+| `SIGNOX_TLS_CERT`, `SIGNOX_TLS_KEY` | – | PEM files; both turn HTTPS on |
+| `SIGNOX_LISTEN` | `0.0.0.0:8080` | Address inside the container |
+| `SIGNOX_DATA_DIR`, `SIGNOX_WEB_DIR` | `data`, `web/dist` | Directories |
+| `SIGNOX_HEALTH_PORT` | `8081` | Loopback port for the health check with HTTPS |
+| `SIGNOX_LOG` | `info` | `error`, `warn`, `info` or `debug` |
+
+### HTTPS
+
+Use HTTPS whenever the network is not fully trusted. Without it, passwords and
+device credentials cross the network readable.
+
+**Built in.** Put `cert.pem` (with intermediate certificates) and `key.pem`
+into `./tls`, readable for user 10001:
+
+```sh
+docker compose -f compose.yaml -f compose.tls.yaml up -d
+```
+
+Restart the container after replacing the certificate. For a self-signed
+certificate, the player shows the SHA-256 fingerprint and asks once whether to
+trust it. Compare it with:
+
+```sh
+openssl x509 -in tls/cert.pem -noout -fingerprint -sha256
+```
+
+**Reverse proxy.** Set `SIGNOX_BIND=127.0.0.1`, `SIGNOX_SECURE_COOKIES=true`
+and `SIGNOX_TRUST_PROXY=true`. The proxy has to set `X-Forwarded-For`, allow
+large request bodies and wait at least 60 seconds for responses, because
+players hold a request open until something changes. With nginx:
+
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:8080;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_read_timeout 90s;
+    client_max_body_size 0;
+    proxy_request_buffering off;
+    proxy_buffering off;
+}
+```
+
+## Backup and restore
+
+A backup is a directory with a consistent copy of the database and all media,
+each file verified by its SHA-256. The CMS keeps running meanwhile.
+
+```sh
+scripts/backup.sh             # writes backups/signox-<time>, keeps the last 14
+```
+
+Backups contain password hashes, hashes of device credentials and all media.
+Store them accordingly, and copy them to another machine.
+
+Restore with the server stopped:
+
+```sh
+docker compose stop
+docker compose run --rm cms restore /backups/signox-20260101-030000 --replace
+docker compose start
+```
+
+The backup is verified completely before anything changes. Existing data moves
+to `before-restore-<time>` in the data volume; delete that directory once the
+restored system works. Displays stay paired if they were paired at the time of
+the backup. All users have to sign in again.
+
+## Update
+
+```sh
+scripts/backup.sh
+git pull
+docker compose up -d --build
+```
+
+The database is migrated at the start. Going back to an older version needs the
+backup.
+
+## Forgotten password
+
+```sh
+docker compose exec -T cms /signox-server set-password admin <<< 'the new password'
+```
+
+## Without Docker
+
+```sh
+(cd web && npm ci && npm run build)
+cargo build --release
+SIGNOX_DATA_DIR=/var/lib/signox target/release/signox-server
+```
+
+## Player
+
+### Get the APK
+
+Build it (JDK 17 or newer and the Android SDK with platform 36 are required):
+
+```sh
+cd android
+./gradlew :app:assembleDebug      # app/build/outputs/apk/debug/app-debug.apk
+./gradlew :app:assembleRelease    # app/build/outputs/apk/release/
+```
+
+Release builds are signed if `android/keystore.properties` exists:
+
+```properties
+storeFile=keystore/release.keystore
+storePassword=...
+keyAlias=signox
+keyPassword=...
+```
+
+Create the keystore once with
+`keytool -genkeypair -keystore keystore/release.keystore -alias signox -keyalg RSA -keysize 3072 -validity 10000`
+and keep it safe: Android accepts updates only with the same key.
+
+### Install and pair
+
+```sh
+adb install app-release.apk
+```
+
+or open the APK on the device and allow the installation from that source.
+
+1. Open Signox and enter the address of the server, e.g. `192.168.1.10`.
+   Without a scheme and port, `http://` and `8080` are used.
+2. The screen shows a code of six characters, valid for ten minutes.
+3. In the dashboard choose **Displays → Pair display** and enter the code.
+
+The menu opens with **Back** on a remote control or with a long press.
+
+### Start automatically
+
+Android restricts apps that open themselves. Two ways work:
+
+- **Home app** (most reliable): menu → *Offer Signox as home app*, then press
+  Home and choose Signox. The system starts it after booting and after a crash.
+  Many TVs with Google TV do not allow another home app.
+- **Display over other apps**: menu → *Allow start after a restart*. If the
+  device lacks this screen:
+  `adb shell appops set org.signox.player SYSTEM_ALERT_WINDOW allow`
+
+Also turn off battery optimisation, screen savers and automatic standby in the
+settings of the device, and keep its clock on network time: schedules follow
+the clock of the display. The dashboard warns if it is wrong.
+
+## Check a deployment
+
+```sh
+scripts/smoke-test.sh docker    # isolated Compose project on port 18080
+scripts/smoke-test.sh native    # the local release binary
+```

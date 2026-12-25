@@ -1,0 +1,112 @@
+# Architecture
+
+```
+ Browser ──── management API ────┐
+                                 ├── signox-server ── SQLite (WAL)
+ Player ──── device API ─────────┘        └────────── media/<sha256>
+   ├─ core (JVM): schedule, cache, sync, pairing
+   └─ app (Android): Media3, one activity
+```
+
+| Path | Content |
+| --- | --- |
+| `crates/signox-core` | Scheduling rules, the reference implementation |
+| `crates/signox-server` | CMS: HTTP, database, media, backup |
+| `web` | Dashboard: TypeScript, Preact, Vite |
+| `android/core` | Player logic without Android dependencies |
+| `android/app` | Activity, playback, boot receiver |
+| `testdata` | Scheduling vectors and media used by all test suites |
+
+## Decisions
+
+**One process.** The CMS serves the API, dashboard and media and can terminate
+TLS. A separate database, web server or message broker would add memory and
+failure modes without a benefit at this scale.
+
+**SQLite behind one connection.** Statements take microseconds to a few
+milliseconds. A mutex on the blocking pool replaces a connection pool. WAL
+allows backups during operation; `synchronous=FULL` makes a confirmed change
+survive a power failure.
+
+**Media are named by their SHA-256** on the server and on the player. The name
+proves the content, cannot contain a path, and makes duplicates visible. The
+content behind a media id never changes, so caches never go stale.
+
+**Files are checked, not converted.** `probe.rs` reads the structure of MP4,
+WebM, JPEG, PNG and WebP. It finds truncated files and codecs that Android does
+not decode, without the size and attack surface of FFmpeg. Thumbnails come from
+the browser that uploads. The price: no transcoding.
+
+**The player's secret becomes its credential.** The CMS creates a random
+secret and a short code for a pairing request. Only the player knows the
+secret; the administrator enters the code. On acceptance the hash of the secret
+moves to the display. Lost answers and repeated polls are harmless, and no
+credential is transferred later.
+
+**Long polling with ETags.** The player asks for its manifest with the revision
+it has. The CMS answers when something changes, or after 50 seconds with 304.
+Updates arrive within milliseconds, an idle display costs one small request per
+minute, and any proxy can handle it, unlike WebSockets.
+
+**A manifest is complete.** It contains the playlists, schedules, settings and
+media list for one display, so the player needs nothing else to run on its own.
+It also defines what the display may download.
+
+**Schedules in local time, evaluated on the display.** Rules are wall-clock
+times in the display's timezone. Each evaluation yields the playlist and the
+moment of the next change. DST gaps shift times forward; repeated hours use the
+first occurrence.
+
+**The scheduler exists twice, in Rust and Kotlin.** The CMS needs it for the
+timeline and for monitoring, the player for playback. Sharing Rust through JNI
+would add native libraries for up to four ABIs, the NDK, and a second kind of
+crash to the player, to save about 150 lines. Instead, both implementations run
+the same 624 test vectors, 600 of them generated around DST changes and year
+boundaries.
+
+**No Android framework beyond Media3.** HTTP, JSON, TLS and views come from the
+platform. The player has one activity and two background threads. This keeps the
+APK small and idle work near zero.
+
+**The player core is a plain JVM module.** Its tests run against the real server
+binary, with connections that break, without an emulator.
+
+## Player behaviour
+
+**Synchronisation.** New content is stored as *pending* next to the *active*
+content. Files are downloaded one after the other into `<sha256>.part`, resumed
+with range requests, hashed while they arrive, flushed and then renamed. Only
+when every file is present does pending replace active, through an atomic
+rename. Until then the old content plays, also across restarts. Unused files are
+deleted afterwards, except those still open in the player.
+
+This is deliberately all-or-nothing. If one new file cannot be stored, the
+display stays with its old content and reports why.
+
+**Playback.** ExoPlayer loops the clips of the current playlist and prepares the
+next one in advance. Videos go to a `SurfaceView`, so the display hardware can
+show decoded frames without copying; only a rotated picture needs a
+`TextureView`. An update that does not affect the current playlist does not
+interrupt it.
+
+**Errors.** A clip that fails is checked against its hash. A damaged file is
+deleted and downloaded again; an intact one is retried once and then left out
+for ten minutes. A watchdog treats playback without progress for 15 seconds as
+an error. If nothing of a playlist is playable, the next lower schedule or the
+default playlist takes over.
+
+**Restart.** The position is stored every 30 seconds and when the app closes.
+After a crash the app asks the system to open it again.
+
+**Losing access.** The code `device_revoked` makes the player delete its
+content and credential and show a new pairing code. Other errors, including a
+401 from something between player and CMS, never have that effect.
+
+## Resolution of overlaps
+
+1. Highest priority
+2. The window that opened most recently
+3. The highest schedule id
+4. Without an open window: the display's default playlist, else the global one
+
+Playlists without a playable file are skipped at every step.

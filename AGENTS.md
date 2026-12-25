@@ -1,0 +1,52 @@
+# Working on Signox
+
+Read [docs/architecture.md](docs/architecture.md) first; it gives the reasons
+for the structure.
+
+## Commands
+
+| Task | Command |
+| --- | --- |
+| All tests that need no device | `scripts/check.sh` |
+| Rust tests | `cargo test` |
+| Dashboard | `cd web && npm ci && npm test && npm run build` |
+| Dashboard with live reload | `npm run dev` in `web`, with the CMS on port 8080 |
+| Run the CMS | `cargo run -p signox-server` (reads `SIGNOX_*`) |
+| Player tests, lint, APKs | `cd android && ./gradlew :core:test :app:testDebugUnitTest :app:lintRelease :app:assembleDebug :app:assembleRelease` |
+| Deployment test | `scripts/smoke-test.sh native` or `docker` |
+| Measurements | `cargo build --release && python3 scripts/measure.py` |
+
+`:core:test` starts `target/debug/signox-server`, so run `cargo build` before,
+or set `SIGNOX_SERVER_BINARY`. Gradle needs `JAVA_HOME` (17 or newer; the JDK
+of Android Studio works) and `ANDROID_HOME`.
+
+## Rules
+
+- **Scheduling exists twice**: `crates/signox-core/src/schedule.rs` and
+  `android/core/.../Schedule.kt`. Change both, add a case to
+  `testdata/schedule-vectors.json`, and regenerate the other vectors with
+  `cargo run -p signox-core --example generate_vectors`.
+- **The device API must stay compatible** with players already installed. Add
+  fields, do not change or remove them. The player ignores what it does not
+  know.
+- **Database changes** are new entries in `MIGRATIONS` in `db.rs`. Never edit a
+  released one.
+- **Management handlers** take `Admin`, device handlers take `Device`. Add new
+  management endpoints to the list in
+  `every_management_endpoint_needs_a_session`.
+- **Changes that affect players** must call `app.changed()` after the commit.
+- **Active content on the player** changes only through `Agent.synchronise`,
+  after all files are verified.
+- **Never** use user input in a path, log secrets, or commit keys, `.env` or
+  keystores.
+- The Content Security Policy forbids inline scripts, inline style attributes in
+  HTML and foreign origins.
+- Text in the interface: sentence case, active, says what to do next.
+- A bug fix comes with a test that fails without it.
+- Commits follow Conventional Commits.
+- New dependencies need a reason that a few lines of code cannot replace.
+
+## Test data
+
+`testdata/make-media.swift` creates the small videos and images on macOS. The
+files are committed, so other systems do not need it.
