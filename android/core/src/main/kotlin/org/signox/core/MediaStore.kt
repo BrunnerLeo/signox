@@ -1,0 +1,145 @@
+package org.signox.core
+
+import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import java.io.InputStream
+import java.security.MessageDigest
+
+class StorageFullException(neededBytes: Long, freeBytes: Long) : IOException(
+    "Not enough storage: ${neededBytes / MB} MB needed, ${freeBytes / MB} MB available",
+) {
+    private companion object {
+        const val MB = 1024 * 1024
+    }
+}
+
+/** The complete file does not have the expected content. */
+class CorruptDownloadException(name: String) : IOException("The download of $name is damaged")
+
+/**
+ * Media files on disk, named by their SHA-256. A file gets its final name only
+ * after its content was verified, so everything under a final name is usable.
+ */
+class MediaStore(
+    private val dir: File,
+    /** Space that must stay free for the rest of the system. */
+    private val reserveBytes: Long,
+    private val freeBytes: () -> Long = { dir.usableSpace },
+) {
+    init {
+        dir.mkdirs()
+    }
+
+    fun file(media: Media) = File(dir, media.sha256)
+
+    private fun partial(media: Media) = File(dir, media.sha256 + PARTIAL)
+
+    fun has(media: Media): Boolean = file(media).length() == media.size && media.size > 0
+
+    fun missing(manifest: Manifest): List<Media> =
+        manifest.media.values.filterNot(::has).distinctBy { it.sha256 }
+
+    fun remainingBytes(manifest: Manifest): Long =
+        missing(manifest).sumOf { it.size - partial(it).length().coerceAtMost(it.size) }
+
+    fun usedBytes(): Long = dir.listFiles().orEmpty().sumOf(File::length)
+
+    fun availableBytes(): Long = (freeBytes() - reserveBytes).coerceAtLeast(0)
+
+    /**
+     * Downloads a file, continuing an earlier attempt. [fetch] gets an offset
+     * and a consumer for the real start position and the data.
+     */
+    fun download(media: Media, fetch: (offset: Long, consume: (Long, InputStream) -> Unit) -> Unit) {
+        val part = partial(media)
+        if (part.length() > media.size) part.delete()
+        val needed = media.size - part.length()
+        if (needed > availableBytes()) throw StorageFullException(needed, availableBytes())
+
+        val digest = MessageDigest.getInstance("SHA-256")
+        if (part.length() < media.size) {
+            try {
+                fetch(part.length()) { start, input -> append(part, start, input, media, digest) }
+            } catch (e: ServerException) {
+                // 416: the partial file does not fit what the server has.
+                if (e.status == 416) part.delete()
+                throw e
+            }
+        } else {
+            digest.update(part, part.length())
+        }
+        if (part.length() < media.size) throw IOException("The connection ended before ${media.name} was complete")
+        if (digest.digest().hex() != media.sha256) {
+            part.delete()
+            throw CorruptDownloadException(media.name)
+        }
+        if (!part.renameTo(file(media))) throw IOException("Cannot store ${media.name}")
+    }
+
+    private fun append(part: File, start: Long, input: InputStream, media: Media, digest: MessageDigest) {
+        // Hash what is already there, then continue with the new data, so that
+        // the whole file is covered with a single pass over the network data.
+        if (start > 0) digest.update(part, start)
+        FileOutputStream(part, start > 0).use { out ->
+            val buffer = ByteArray(BUFFER)
+            var position = start
+            while (true) {
+                val n = input.read(buffer)
+                if (n < 0) break
+                position += n
+                if (position > media.size) {
+                    out.close()
+                    part.delete()
+                    throw CorruptDownloadException(media.name)
+                }
+                out.write(buffer, 0, n)
+                digest.update(buffer, 0, n)
+            }
+            out.fd.sync()
+        }
+    }
+
+    /** Checks the content of a stored file and deletes it if it is damaged. */
+    fun verify(media: Media): Boolean {
+        val file = file(media)
+        if (!file.exists()) return false
+        val digest = MessageDigest.getInstance("SHA-256")
+        val intact = try {
+            digest.update(file, file.length())
+            digest.digest().hex() == media.sha256
+        } catch (_: IOException) {
+            false
+        }
+        if (!intact) file.delete()
+        return intact
+    }
+
+    /** Deletes everything except the files and partial files of [keep]. */
+    fun retain(keep: Collection<Media>) {
+        val names = keep.mapTo(HashSet()) { it.sha256 }
+        for (file in dir.listFiles().orEmpty()) {
+            if (file.name.removeSuffix(PARTIAL) !in names) file.delete()
+        }
+    }
+
+    private companion object {
+        const val PARTIAL = ".part"
+        const val BUFFER = 128 * 1024
+
+        fun MessageDigest.update(file: File, length: Long) {
+            file.inputStream().use { input ->
+                val buffer = ByteArray(BUFFER)
+                var left = length
+                while (left > 0) {
+                    val n = input.read(buffer, 0, minOf(left, buffer.size.toLong()).toInt())
+                    if (n < 0) throw IOException("The file is shorter than expected")
+                    update(buffer, 0, n)
+                    left -= n
+                }
+            }
+        }
+
+        fun ByteArray.hex() = joinToString("") { "%02x".format(it) }
+    }
+}

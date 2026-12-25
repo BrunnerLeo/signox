@@ -1,0 +1,78 @@
+package org.signox.core
+
+import java.time.DateTimeException
+import java.time.ZoneId
+import org.json.JSONArray
+import org.json.JSONException
+import org.json.JSONObject
+
+class Item(val mediaId: Long, val durationMs: Long?, val cover: Boolean)
+
+class Playlist(val id: Long, val name: String, val items: List<Item>)
+
+class Media(val id: Long, val name: String, val isVideo: Boolean, val mime: String, val size: Long, val sha256: String)
+
+/** Everything the CMS wants this display to show. Immutable. */
+class Manifest(
+    val revision: String,
+    /** The text from the server, kept so that it can be stored unchanged. */
+    val json: String,
+    val deviceName: String,
+    val zone: ZoneId,
+    val rotation: Int,
+    val volume: Int,
+    val defaultPlaylist: Long?,
+    val playlists: Map<Long, Playlist>,
+    val schedules: List<Schedule>,
+    val media: Map<Long, Media>,
+) {
+    companion object {
+        private val SHA256 = Regex("[0-9a-f]{64}")
+
+        /** Throws [JSONException] if the content cannot be used. */
+        fun parse(revision: String, json: String): Manifest {
+            val root = JSONObject(json)
+            val device = root.getJSONObject("device")
+            val media = root.getJSONArray("media").objects().map { m ->
+                // The hash becomes a file name, so accept nothing else.
+                val sha256 = m.getString("sha256")
+                if (!SHA256.matches(sha256)) throw JSONException("invalid media hash")
+                Media(
+                    m.getLong("id"), m.getString("name"), m.getString("kind") == "video",
+                    m.getString("mime"), m.getLong("size"), sha256,
+                )
+            }.associateBy { it.id }
+            val playlists = root.getJSONArray("playlists").objects().map { p ->
+                val items = p.getJSONArray("items").objects().map { i ->
+                    Item(i.getLong("media_id"), i.longOrNull("duration_ms"), i.optString("fit") == "cover")
+                }.filter { it.mediaId in media }
+                Playlist(p.getLong("id"), p.getString("name"), items)
+            }.associateBy { it.id }
+            return Manifest(
+                revision = revision,
+                json = json,
+                deviceName = device.getString("name"),
+                zone = try {
+                    ZoneId.of(device.getString("timezone"))
+                } catch (_: DateTimeException) {
+                    // A zone newer than this device's timezone data.
+                    ZoneId.systemDefault()
+                },
+                rotation = device.optInt("rotation").takeIf { it in setOf(90, 180, 270) } ?: 0,
+                volume = device.optInt("volume", 100).coerceIn(0, 100),
+                defaultPlaylist = root.longOrNull("default_playlist"),
+                playlists = playlists,
+                // One schedule that this version does not understand must not
+                // take the others down.
+                schedules = root.getJSONArray("schedules").objects().mapNotNull(Schedule::parse),
+                media = media,
+            )
+        }
+    }
+}
+
+internal fun JSONArray.objects(): List<JSONObject> = (0 until length()).map(::getJSONObject)
+
+internal fun JSONObject.longOrNull(key: String): Long? = if (isNull(key)) null else getLong(key)
+
+internal fun JSONObject.stringOrNull(key: String): String? = if (isNull(key)) null else getString(key)

@@ -1,0 +1,266 @@
+package org.signox.core
+
+import java.io.File
+import java.time.Instant
+import java.time.LocalDateTime
+import java.time.ZoneOffset
+import java.time.temporal.ChronoUnit
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+/** The player core against the real CMS binary, over real connections. */
+abstract class EndToEnd {
+    @get:Rule
+    val temp = TemporaryFolder()
+    lateinit var cms: Cms
+    private val open = mutableListOf<AutoCloseable>()
+
+    protected fun <T : AutoCloseable> T.closing() = also { open += it }
+
+    @Before
+    fun startCms() {
+        cms = Cms(temp.newFolder("cms")).closing().apply { start() }
+    }
+
+    @After
+    fun closeAll() = open.asReversed().forEach(AutoCloseable::close)
+
+    protected val playerDir: File by lazy { temp.newFolder("player") }
+    protected fun player(free: () -> Long = { Long.MAX_VALUE }) = HeadlessPlayer(playerDir, free).closing()
+
+    /** Random content behind a valid MP4 header, for larger downloads. */
+    protected fun bigVideo(name: String, bytes: Int): File {
+        val file = File(temp.root, name)
+        val padding = ByteArray(bytes).also { java.util.Random(bytes.toLong()).nextBytes(it) }
+        file.writeBytes(fixture("red-2s.mp4").readBytes())
+        val size = bytes + 8
+        file.appendBytes(byteArrayOf((size shr 24).toByte(), (size shr 16).toByte(), (size shr 8).toByte(), size.toByte()))
+        file.appendBytes("free".encodeToByteArray() + padding)
+        return file
+    }
+}
+
+class AcceptanceTest : EndToEnd() {
+    /** The acceptance scenario, apart from the picture on the screen. */
+    @Test
+    fun `upload, pair, assign, schedule, go offline and return`() {
+        val red = cms.upload(fixture("red-2s.mp4"))
+        val blue = cms.upload(fixture("blue-3s.mp4"))
+        val loop = cms.playlist("Loop", red, blue)
+        val player = player()
+        val id = player.pairWith(cms)
+        assertEquals(emptyList<String>(), player.playing())
+
+        cms.default(loop)
+        await("the playlist arrives") { player.playing() == listOf("red-2s.mp4", "blue-3s.mp4") }
+
+        val now = Instant.now().truncatedTo(ChronoUnit.MINUTES)
+        fun local(minutes: Long) = LocalDateTime.ofInstant(now.plusSeconds(minutes * 60), ZoneOffset.UTC).toString().take(16)
+        val special = cms.playlist("Special", blue)
+        cms.scheduleOnce(special, local(60), local(120))
+        await("the schedule arrives") { player.agent.active?.schedules?.size == 1 }
+        await("the CMS sees the display up to date") { cms.device(id).getBoolean("in_sync") }
+
+        cms.kill()
+        await("the player notices") { player.errors.isNotEmpty() }
+        val inSchedule = now.toEpochMilli() + 90 * 60_000
+        assertEquals("offline: default", listOf("red-2s.mp4", "blue-3s.mp4"), player.playing())
+        assertEquals("offline: scheduled", listOf("blue-3s.mp4"), player.playing(inSchedule))
+        assertEquals("offline: afterwards", 2, player.playing(now.toEpochMilli() + 121 * 60_000).size)
+
+        // The device restarts while the CMS is still away.
+        player.close()
+        val restarted = player()
+        assertEquals(listOf("red-2s.mp4", "blue-3s.mp4"), restarted.playing())
+        restarted.agent.start()
+
+        cms.start()
+        val green = cms.upload(fixture("green-2s.mp4"))
+        cms.change(loop, "Loop", green)
+        await("the update arrives after the outage") { restarted.playing() == listOf("green-2s.mp4") }
+        await("recovered") { restarted.agent.sync == SyncState() }
+        assertEquals(listOf("blue-3s.mp4"), restarted.playing(inSchedule))
+        await("unused files are deleted") {
+            restarted.agent.wake()
+            !restarted.store.file(restarted.media(red)).exists()
+        }
+    }
+
+    // `red` is no longer in the manifest, so build its key from the fixture.
+    private fun HeadlessPlayer.media(id: Long) = fixture("red-2s.mp4").let {
+        val hash = java.security.MessageDigest.getInstance("SHA-256").digest(it.readBytes())
+        Media(id, it.name, true, "video/mp4", it.length(), hash.joinToString("") { b -> "%02x".format(b) })
+    }
+}
+
+class InterruptionTest : EndToEnd() {
+    @Test
+    fun `old content plays until the new download is complete and verified`() {
+        val network = Network(cms.port).closing()
+        val red = cms.upload(fixture("red-2s.mp4"))
+        val loop = cms.playlist("Loop", red)
+        cms.default(loop)
+        val player = player()
+        player.pairWith(cms, network.url)
+        await("first content") { player.playing() == listOf("red-2s.mp4") }
+
+        // Every connection now breaks long before the file is complete.
+        val file = bigVideo("big.mp4", 900_000)
+        network.cutAfter = 200_000
+        val big = cms.upload(file)
+        network.delivered = 0
+        cms.change(loop, "Loop", big)
+        val seen = mutableSetOf<List<String>>()
+        await("the download completes in pieces") {
+            seen += player.playing()
+            "big.mp4" in player.playing()
+        }
+        assertEquals(setOf(listOf("red-2s.mp4"), listOf("big.mp4")), seen)
+        assertTrue("connections were cut", player.errors.isNotEmpty())
+        assertTrue("resumed instead of restarted: ${network.delivered}", network.delivered < 1_300_000)
+        assertTrue(player.store.verify(player.agent.active!!.media.getValue(big)))
+    }
+
+    @Test
+    fun `a crash during a download resumes from the partial file`() {
+        val network = Network(cms.port).closing()
+        val player = player()
+        player.pairWith(cms, network.url)
+        network.cutAfter = 300_000
+        val big = cms.upload(bigVideo("big.mp4", 900_000))
+        cms.default(cms.playlist("Loop", big))
+        val part = { File(playerDir, "media").listFiles().orEmpty().firstOrNull { it.name.endsWith(".part") } }
+        await("a partial file") { (part()?.length() ?: 0) > 100_000 }
+        player.close()
+        Thread.sleep(300)
+        val before = part()!!.length()
+        network.cutAfter = Long.MAX_VALUE
+        network.delivered = 0
+        val restarted = player()
+        assertEquals("nothing unfinished is played", emptyList<String>(), restarted.playing())
+        restarted.agent.start()
+        await("complete") { restarted.playing() == listOf("big.mp4") }
+        assertTrue("$before bytes were reused", network.delivered < 900_000 + 100_000 - before)
+    }
+
+    @Test
+    fun `network loss and return without a CMS restart`() {
+        val network = Network(cms.port).closing()
+        val red = cms.upload(fixture("red-2s.mp4"))
+        val loop = cms.playlist("Loop", red)
+        cms.default(loop)
+        val player = player()
+        player.pairWith(cms, network.url)
+        await("content") { player.playing().isNotEmpty() }
+        network.connected = false
+        await("noticed") { player.agent.sync.error != null }
+        cms.change(loop, "Loop", red, red)
+        assertEquals(1, player.playing().size)
+        network.connected = true
+        await("caught up") { player.playing().size == 2 }
+        await("no error left") { player.agent.sync.error == null }
+    }
+
+    @Test
+    fun `damaged files are replaced`() {
+        val red = cms.upload(fixture("red-2s.mp4"))
+        cms.default(cms.playlist("Loop", red))
+        val player = player()
+        player.pairWith(cms)
+        await("content") { player.playing().isNotEmpty() }
+        val media = player.agent.active!!.media.getValue(red)
+        val file = player.store.file(media)
+        file.writeBytes(ByteArray(file.length().toInt()))
+        assertFalse(player.agent.checkFile(media))
+        assertEquals(emptyList<String>(), player.playing())
+        await("downloaded again", 40) { player.playing().isNotEmpty() }
+        assertTrue(player.store.verify(media))
+        assertTrue("an intact file is not the problem", player.agent.checkFile(media))
+    }
+}
+
+class LimitsTest : EndToEnd() {
+    @Test
+    fun `without space the old content stays and the CMS shows why`() {
+        var free = Long.MAX_VALUE
+        val red = cms.upload(fixture("red-2s.mp4"))
+        val loop = cms.playlist("Loop", red)
+        cms.default(loop)
+        val player = player { free }
+        val id = player.pairWith(cms)
+        await("content") { player.playing().isNotEmpty() }
+        free = 100_000
+        cms.change(loop, "Loop", cms.upload(bigVideo("big.mp4", 900_000)))
+        await("the CMS shows the reason") {
+            "Not enough storage" in cms.device(id).optJSONObject("status")?.optString("sync_error").orEmpty()
+        }
+        assertEquals(listOf("red-2s.mp4"), player.playing())
+        assertFalse(cms.device(id).getBoolean("in_sync"))
+        free = Long.MAX_VALUE
+        await("continues once there is space") { player.playing() == listOf("big.mp4") }
+    }
+
+    @Test
+    fun `revoking a display deletes its content and asks for a new pairing`() {
+        cms.default(cms.playlist("Loop", cms.upload(fixture("red-2s.mp4"))))
+        val player = player()
+        val id = player.pairWith(cms)
+        await("content") { player.playing().isNotEmpty() }
+        val old = player.state.connection!!.token
+        cms.call("DELETE", "/api/devices/$id/credential")
+        await("a new code") { (player.agent.phase as? Phase.Pairing)?.code != null }
+        assertNull(player.agent.active)
+        assertEquals(0L, player.store.usedBytes())
+        cms.pair((player.agent.phase as Phase.Pairing).code!!)
+        await("content again") { player.playing().isNotEmpty() }
+        assertNotEquals(old, player.state.connection!!.token)
+    }
+
+    @Test
+    fun `events and playback reach the CMS`() {
+        val red = cms.upload(fixture("red-2s.mp4"))
+        val loop = cms.playlist("Loop", red)
+        cms.default(loop)
+        val player = player()
+        val id = player.pairWith(cms)
+        player.agent.playbackChanged(PlaybackState("playing", loop, null, red))
+        player.agent.event("playback", "Test message")
+        await("status") { cms.device(id).optJSONObject("status")?.optString("playback") == "playing" }
+        await("event") { "Test message" in cms.call("GET", "/api/devices/$id/events") }
+        Thread.sleep(1500)
+        assertEquals("sent once", 1, Regex("Test message").findAll(cms.call("GET", "/api/devices/$id/events")).count())
+    }
+}
+
+class TlsTest {
+    @get:Rule
+    val temp = TemporaryFolder()
+
+    @Test
+    fun `a self-signed certificate works only after its fingerprint is confirmed`() {
+        val (cert, key) = temp.root.let { File(it, "cert.pem") to File(it, "key.pem") }
+        val openssl = ProcessBuilder(
+            "openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", "2",
+            "-subj", "/CN=signox-test", "-keyout", key.path, "-out", cert.path,
+        ).redirectErrorStream(true).start()
+        val output = openssl.inputStream.readBytes().decodeToString()
+        assertEquals(output, 0, openssl.waitFor())
+        Cms(temp.newFolder("cms"), cert to key).use { cms ->
+            cms.start()
+            val error = runCatching { CmsClient(cms.url).check() }.exceptionOrNull()!!
+            val fingerprint = error.untrustedCertificate()!!.fingerprint
+            assertEquals(95, fingerprint.length)
+            CmsClient(cms.url, fingerprint).check()
+            val other = fingerprint.replaceRange(0, 2, if (fingerprint.startsWith("00")) "11" else "00")
+            assertTrue(runCatching { CmsClient(cms.url, other).check() }.exceptionOrNull()!!.untrustedCertificate() != null)
+        }
+    }
+}

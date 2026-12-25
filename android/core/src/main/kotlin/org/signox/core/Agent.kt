@@ -1,0 +1,395 @@
+package org.signox.core
+
+import java.io.IOException
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.thread
+import kotlin.concurrent.withLock
+import kotlin.random.Random
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** What the player currently needs or does, for the user interface. */
+sealed interface Phase {
+    /** No server is configured. */
+    data object NeedsServer : Phase
+
+    /** [code] is null while there is no connection. */
+    data class Pairing(val code: String?, val error: String?) : Phase
+
+    /** Paired. Whether something plays depends on [Agent.active]. */
+    data object Ready : Phase
+}
+
+data class SyncState(val pendingBytes: Long = 0, val error: String? = null)
+
+/** What the screen shows at the moment; part of every status report. */
+data class PlaybackState(
+    /** `playing`, `idle` or `error`, as defined by the device API. */
+    val playback: String = "idle",
+    val playlistId: Long? = null,
+    val scheduleId: Long? = null,
+    val mediaId: Long? = null,
+)
+
+data class DeviceInfo(val model: String, val appVersion: String, val osVersion: String)
+
+/**
+ * Pairs with the CMS, keeps the content up to date and reports the status, on
+ * its own threads. Playback never waits for any of this: it uses [active],
+ * which changes only once all files of the new content are stored.
+ */
+class Agent(
+    private val state: StateStore,
+    private val media: MediaStore,
+    private val device: DeviceInfo,
+    private val listener: Listener,
+    private val timing: Timing = Timing(),
+) {
+    /** Called on the threads of the agent. */
+    interface Listener {
+        fun onPhase(phase: Phase)
+
+        /** New content is active, or missing files are available again. */
+        fun onContent()
+
+        fun onSync(state: SyncState) {}
+    }
+
+    class Timing(
+        val longPollSeconds: Int = 50,
+        val pairingPollMs: Long = 3_000,
+        val reportMs: Long = 60_000,
+        val firstRetryMs: Long = 2_000,
+        val lastRetryMs: Long = 60_000,
+    )
+
+    @Volatile
+    var active: Manifest? = state.active
+        private set
+
+    @Volatile
+    private var pending: Manifest? = state.pending?.takeIf { it.revision != active?.revision }
+
+    @Volatile
+    var phase: Phase = Phase.NeedsServer
+        private set
+
+    @Volatile
+    var sync = SyncState()
+        private set
+
+    /** Files that playback may still have open; they are not deleted. */
+    @Volatile
+    var inUse: Collection<Media> = emptyList()
+
+    private val lock = ReentrantLock()
+    private val wake = lock.newCondition()
+    private var wakeUps = 0
+
+    @Volatile
+    private var running: Session? = null
+
+    private var playback = PlaybackState()
+    private val events = ArrayDeque<JSONObject>()
+    private var reportDue = false
+
+    /** One start/stop cycle, so that late threads of an old one do nothing. */
+    private class Session(@Volatile var stopped: Boolean = false)
+
+    private class StoppedException : RuntimeException()
+
+    // ---- Control, callable from any thread --------------------------------
+
+    @Synchronized
+    fun start() {
+        if (running != null) return
+        val session = Session()
+        running = session
+        thread(name = "signox-sync", isDaemon = true) { quietly { syncLoop(session) } }
+        thread(name = "signox-report", isDaemon = true) { quietly { reportLoop(session) } }
+    }
+
+    @Synchronized
+    fun stop() {
+        running?.stopped = true
+        running = null
+        wake()
+    }
+
+    /** Ends waiting times, e.g. because the network is back. */
+    fun wake() = lock.withLock {
+        wakeUps++
+        wake.signalAll()
+    }
+
+    /** Uses another server from now on. Content of the old one is dropped. */
+    fun connect(server: String, pin: String?) {
+        val restart = running != null
+        stop()
+        synchronized(content) {
+            forget()
+            state.connection = Connection(server, pin)
+        }
+        listener.onContent()
+        if (restart) start()
+    }
+
+    fun playbackChanged(state: PlaybackState) = lock.withLock {
+        if (state != playback) {
+            playback = state
+            reportDue = true
+            wake.signalAll()
+        }
+    }
+
+    /** Queues a message for the administrator. */
+    fun event(code: String, message: String, at: Long = System.currentTimeMillis()) = lock.withLock {
+        if (events.size >= MAX_EVENTS) events.removeFirst()
+        events.addLast(JSONObject().put("at", at).put("code", code).put("message", message))
+        reportDue = true
+        wake.signalAll()
+    }
+
+    /**
+     * Playback failed on this file. A damaged copy is deleted and fetched
+     * again; returns false in that case and true if the copy is intact.
+     */
+    fun checkFile(file: Media): Boolean {
+        val intact = media.verify(file)
+        if (!intact) wake()
+        return intact
+    }
+
+    // ---- Synchronisation --------------------------------------------------
+
+    /** Guards changes of [active] and [pending] against [connect]. */
+    private val content = Any()
+
+    private inline fun quietly(block: () -> Unit) = try {
+        block()
+    } catch (_: StoppedException) {
+    }
+
+    private fun Session.check() {
+        if (stopped) throw StoppedException()
+    }
+
+    /** Waits up to [ms] or until [until] holds; returns early on [wake]. */
+    private fun Session.pause(ms: Long, until: () -> Boolean = { false }) = lock.withLock {
+        val deadline = System.nanoTime() + ms * 1_000_000
+        val before = wakeUps
+        while (!stopped && wakeUps == before && !until()) {
+            val left = deadline - System.nanoTime()
+            if (left <= 0) break
+            wake.awaitNanos(left)
+        }
+        check()
+    }
+
+    private fun Session.set(phase: Phase) {
+        check()
+        if (phase != this@Agent.phase) {
+            this@Agent.phase = phase
+            listener.onPhase(phase)
+        }
+    }
+
+    private fun Session.set(sync: SyncState) {
+        check()
+        if (sync == this@Agent.sync) return
+        val errorChanged = sync.error != this@Agent.sync.error
+        this@Agent.sync = sync
+        listener.onSync(sync)
+        if (errorChanged) lock.withLock {
+            reportDue = true
+            wake.signalAll()
+        }
+    }
+
+    private fun syncLoop(session: Session) {
+        var failures = 0
+        while (true) {
+            session.check()
+            val connection = state.connection
+            if (connection == null) {
+                session.set(Phase.NeedsServer)
+                session.pause(Long.MAX_VALUE / 2_000_000)
+                continue
+            }
+            try {
+                val client = CmsClient(connection.server, connection.pin)
+                val token = connection.token
+                if (token == null) {
+                    pair(session, client, connection)
+                } else {
+                    session.set(Phase.Ready)
+                    synchronise(session, client, token)
+                }
+                failures = 0
+            } catch (e: IOException) {
+                session.check()
+                if (e is ServerException && e.code == "device_revoked") {
+                    revoked(session, connection)
+                    continue
+                }
+                val message = e.message ?: e.javaClass.simpleName
+                if (connection.token == null) {
+                    session.set(Phase.Pairing(null, message))
+                } else {
+                    session.set(sync.copy(error = message))
+                }
+                // Jitter keeps many displays from returning all at once.
+                val delay = (timing.firstRetryMs shl failures.coerceAtMost(10)).coerceAtMost(timing.lastRetryMs)
+                failures++
+                session.pause((delay * Random.nextDouble(0.75, 1.25)).toLong())
+            }
+        }
+    }
+
+    private fun pair(session: Session, client: CmsClient, connection: Connection) {
+        val offer = client.startPairing(device.model)
+        session.set(Phase.Pairing(offer.code, null))
+        val end = System.nanoTime() + offer.expiresInMs * 1_000_000
+        while (System.nanoTime() < end) {
+            session.pause(timing.pairingPollMs)
+            when (client.pollPairing(offer.secret)) {
+                PairingState.PENDING -> {}
+                PairingState.EXPIRED -> return
+                PairingState.PAIRED -> {
+                    synchronized(content) {
+                        session.check()
+                        state.connection = connection.copy(token = offer.secret)
+                    }
+                    return
+                }
+            }
+        }
+    }
+
+    /** The administrator withdrew access, so the content has to go as well. */
+    private fun revoked(session: Session, connection: Connection) {
+        synchronized(content) {
+            session.check()
+            forget()
+            state.connection = connection.copy(token = null)
+        }
+        session.set(SyncState())
+        listener.onContent()
+    }
+
+    private fun forget() {
+        active = null
+        pending = null
+        state.active = null
+        state.pending = null
+        state.position = null
+        media.retain(inUse)
+    }
+
+    /** One round: ask for changes, download what is missing, switch over. */
+    private fun synchronise(session: Session, client: CmsClient, token: String) {
+        val current = pending ?: active
+        val complete = pending == null && current != null && media.missing(current).isEmpty()
+        val fresh = client.manifest(token, current?.revision, if (complete) timing.longPollSeconds else 0)
+        if (fresh != null) synchronized(content) {
+            session.check()
+            // An administrator may also have undone a change that was pending.
+            pending = fresh.takeIf { it.revision != active?.revision }
+            state.pending = pending
+        }
+        val target = pending ?: active ?: return
+        clean()
+        fetch(session, client, token, target)
+        if (target === pending && media.missing(target).isEmpty()) {
+            synchronized(content) {
+                session.check()
+                state.active = target
+                active = target
+                state.pending = null
+                pending = null
+            }
+            listener.onContent()
+        }
+        if (media.missing(target).isEmpty()) session.set(SyncState())
+    }
+
+    private fun clean() {
+        media.retain(active?.media?.values.orEmpty() + pending?.media?.values.orEmpty() + inUse)
+    }
+
+    private fun fetch(session: Session, client: CmsClient, token: String, target: Manifest) {
+        val missing = media.missing(target)
+        val started = System.nanoTime()
+        var failure: IOException? = null
+        for (file in missing) {
+            session.set(SyncState(media.remainingBytes(target), sync.error))
+            try {
+                media.download(file) { offset, consume ->
+                    client.download(token, file.id, offset) { start, input -> consume(start, input.guarded(session)) }
+                }
+                if (target === active) listener.onContent()
+            } catch (e: IOException) {
+                // Problems with one file should not hold up the others.
+                val onlyThisFile = e is StorageFullException || e is CorruptDownloadException ||
+                    (e is ServerException && e.status == 404)
+                if (!onlyThisFile) throw e
+                failure = failure ?: IOException("${file.name}: ${e.message}", e)
+            }
+            // Look for newer content before spending more time on this one.
+            if (System.nanoTime() - started > 30_000_000_000) break
+        }
+        failure?.let { throw it }
+    }
+
+    /** Lets [stop] interrupt a long download. */
+    private fun java.io.InputStream.guarded(session: Session) = object : java.io.FilterInputStream(this) {
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            session.check()
+            return super.read(b, off, len)
+        }
+    }
+
+    // ---- Status reports ---------------------------------------------------
+
+    private fun reportLoop(session: Session) {
+        while (true) {
+            session.check()
+            val connection = state.connection
+            if (connection?.token != null && phase == Phase.Ready) {
+                val (report, sent) = lock.withLock {
+                    reportDue = false
+                    statusReport() to events.toList()
+                }
+                try {
+                    CmsClient(connection.server, connection.pin).report(connection.token, report)
+                    lock.withLock { events.removeAll { e -> sent.any { it === e } } }
+                } catch (_: IOException) {
+                    // The synchronisation reports connection problems. Events
+                    // stay queued for the next report.
+                }
+            }
+            // Bundles changes that follow each other quickly.
+            session.pause(minOf(1_000, timing.reportMs))
+            session.pause(timing.reportMs) { reportDue }
+        }
+    }
+
+    private fun statusReport(): JSONObject = JSONObject()
+        .put("app_version", device.appVersion)
+        .put("os_version", device.osVersion)
+        .put("revision", active?.revision ?: JSONObject.NULL)
+        .put("playback", playback.playback)
+        .put("playlist_id", playback.playlistId ?: JSONObject.NULL)
+        .put("schedule_id", playback.scheduleId ?: JSONObject.NULL)
+        .put("media_id", playback.mediaId ?: JSONObject.NULL)
+        .put("cache_bytes", media.usedBytes())
+        .put("free_bytes", media.availableBytes())
+        .put("pending_bytes", sync.pendingBytes)
+        .put("sync_error", sync.error ?: JSONObject.NULL)
+        .put("clock_ms", System.currentTimeMillis())
+        .put("events", JSONArray(events))
+
+    private companion object {
+        const val MAX_EVENTS = 50
+    }
+}

@@ -1,0 +1,77 @@
+package org.signox.core
+
+import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import org.json.JSONException
+import org.json.JSONObject
+
+/** The connection to a CMS. [token] is null until the display is paired. */
+data class Connection(val server: String, val pin: String? = null, val token: String? = null)
+
+/** Where playback was, to continue there after a restart. */
+data class Position(val playlistId: Long, val index: Int, val mediaId: Long, val positionMs: Long)
+
+/** Small files that are replaced atomically, so a crash leaves old or new. */
+class StateStore(private val dir: File) {
+    init {
+        dir.mkdirs()
+    }
+
+    @Synchronized
+    private fun write(name: String, json: JSONObject?) {
+        val target = File(dir, name)
+        if (json == null) {
+            target.delete()
+            return
+        }
+        val temp = File(dir, "$name.new")
+        FileOutputStream(temp).use {
+            it.write(json.toString().encodeToByteArray())
+            it.fd.sync()
+        }
+        if (!temp.renameTo(target)) throw IOException("Cannot replace $target")
+    }
+
+    /** Unreadable state counts as absent. */
+    private fun <T> read(name: String, parse: (JSONObject) -> T): T? = try {
+        File(dir, name).takeIf(File::exists)?.readText()?.let { parse(JSONObject(it)) }
+    } catch (_: IOException) {
+        null
+    } catch (_: JSONException) {
+        null
+    }
+
+    var connection: Connection?
+        get() = read("connection.json") {
+            Connection(it.getString("server"), it.stringOrNull("pin"), it.stringOrNull("token"))
+        }
+        set(value) = write("connection.json", value?.let {
+            JSONObject().put("server", it.server).put("pin", it.pin).put("token", it.token)
+        })
+
+    private fun manifest(name: String) = read(name) { Manifest.parse(it.getString("revision"), it.getString("content")) }
+
+    private fun write(name: String, manifest: Manifest?) = write(name, manifest?.let {
+        JSONObject().put("revision", it.revision).put("content", it.json)
+    })
+
+    /** Content that is completely stored and in use. */
+    var active: Manifest?
+        get() = manifest("active.json")
+        set(value) = write("active.json", value)
+
+    /** Newer content whose files are still being downloaded. */
+    var pending: Manifest?
+        get() = manifest("pending.json")
+        set(value) = write("pending.json", value)
+
+    var position: Position?
+        get() = read("position.json") {
+            Position(it.getLong("playlist"), it.getInt("index"), it.getLong("media"), it.getLong("position"))
+        }
+        set(value) = write("position.json", value?.let {
+            JSONObject().put("playlist", it.playlistId).put("index", it.index)
+                .put("media", it.mediaId).put("position", it.positionMs)
+        })
+}
