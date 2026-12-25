@@ -1,0 +1,121 @@
+<?xml version="1.0" encoding="utf-8"?>
+<merge xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Rotated as a whole for screens that are mounted upright. -->
+    <FrameLayout
+        android:id="@+id/stage"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:layout_gravity="center"
+        android:importantForAccessibility="no">
+
+        <ImageView
+            android:id="@+id/image"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="@android:color/black"
+            android:importantForAccessibility="no"
+            android:visibility="gone" />
+    </FrameLayout>
+
+    <ScrollView
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:fillViewport="true">
+
+        <FrameLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content">
+
+            <LinearLayout
+                android:id="@+id/message"
+                style="@style/Panel"
+                android:visibility="gone">
+
+                <TextView
+                    android:id="@+id/title"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center"
+                    android:textColor="@android:color/white"
+                    android:textSize="26sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/text"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:gravity="center"
+                    android:textColor="@color/soft"
+                    android:textSize="18sp" />
+
+                <TextView
+                    android:id="@+id/code"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="20dp"
+                    android:gravity="center"
+                    android:letterSpacing="0.15"
+                    android:textColor="@color/signal"
+                    android:textSize="56sp"
+                    android:textStyle="bold" />
+
+                <EditText
+                    android:id="@+id/address"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="16dp"
+                    android:autofillHints=""
+                    android:hint="@string/setup_hint"
+                    android:imeOptions="actionGo|flagNoExtractUi"
+                    android:inputType="textUri"
+                    android:minHeight="52dp"
+                    android:textSize="18sp" />
+
+                <Button
+                    android:id="@+id/connect"
+                    style="@style/Action"
+                    android:text="@string/connect" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/menu"
+                style="@style/Panel"
+                android:background="@drawable/panel"
+                android:visibility="gone">
+
+                <TextView
+                    android:id="@+id/info"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:textColor="@android:color/white"
+                    android:textSize="16sp" />
+
+                <Button
+                    android:id="@+id/resume"
+                    style="@style/Action"
+                    android:text="@string/menu_resume" />
+
+                <Button
+                    android:id="@+id/overlay"
+                    style="@style/Action"
+                    android:text="@string/menu_overlay" />
+
+                <Button
+                    android:id="@+id/home"
+                    style="@style/Action" />
+
+                <Button
+                    android:id="@+id/server"
+                    style="@style/Action"
+                    android:text="@string/menu_server" />
+
+                <Button
+                    android:id="@+id/exit"
+                    style="@style/Action"
+                    android:text="@string/menu_exit" />
+            </LinearLayout>
+        </FrameLayout>
+    </ScrollView>
+</merge>

@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android TV prescribes this size; the launcher draws it once. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:width="320dp"
+    android:height="180dp"
+    android:viewportWidth="320"
+    android:viewportHeight="180"
+    tools:ignore="VectorRaster">
+    <path
+        android:fillColor="#0B4F66"
+        android:pathData="M0,0h320v180h-320z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M88,30h144v96h-144z" />
+    <path
+        android:fillColor="#E8B93C"
+        android:pathData="M100,42h30v72h-30z" />
+    <path
+        android:fillColor="#49B6C4"
+        android:pathData="M130,42h30v72h-30z" />
+    <path
+        android:fillColor="#5CB270"
+        android:pathData="M160,42h30v72h-30z" />
+    <path
+        android:fillColor="#D0588F"
+        android:pathData="M190,42h30v72h-30z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M130,138h60v12h-60z" />
+</vector>

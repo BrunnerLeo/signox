@@ -1,0 +1,196 @@
+package org.signox.player
+
+import android.content.ComponentName
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.view.View
+import android.widget.Button
+import android.widget.EditText
+import android.widget.TextView
+import java.io.File
+import java.security.MessageDigest
+import java.time.Duration
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.android.controller.ActivityController
+import org.robolectric.annotation.Config
+import org.signox.core.Connection
+import org.signox.core.Manifest
+import org.signox.core.Position
+
+/**
+ * Runs the real app and activity on the JVM. Video decoding is not available
+ * there, so these tests cover everything around it; images are really decoded.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [28, 34])
+class MainActivityTest {
+    private val app get() = RuntimeEnvironment.getApplication() as SignoxApp
+    private lateinit var controller: ActivityController<MainActivity>
+    private val activity get() = controller.get()
+
+    private fun launch() {
+        controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        idle()
+    }
+
+    private fun idle() = shadowOf(activity.mainLooper).idle()
+
+    @After
+    fun close() {
+        if (::controller.isInitialized) controller.pause().stop().destroy()
+    }
+
+    private fun view(id: Int): View = activity.findViewById(id)
+    private fun text(id: Int) = activity.findViewById<TextView>(id).text.toString()
+    private fun visible(id: Int) = view(id).isShown
+    private fun fixture(name: String) = File(System.getenv("SIGNOX_TESTDATA"), "media/$name")
+
+    /** Puts content in place as a finished synchronisation would. */
+    private fun store(vararg names: String, rotation: Int = 0) {
+        val media = names.distinct().mapIndexed { i, name ->
+            val file = fixture(name)
+            val hash = MessageDigest.getInstance("SHA-256").digest(file.readBytes()).joinToString("") { "%02x".format(it) }
+            file.copyTo(File(app.noBackupFilesDir, "media/$hash"), overwrite = true)
+            val (kind, mime) = if (name.endsWith("mp4")) "video" to "video/mp4" else "image" to "image/png"
+            """{"id": ${i + 1}, "name": "$name", "kind": "$kind", "mime": "$mime", "size": ${file.length()}, "sha256": "$hash"}"""
+        }
+        val items = names.map { """{"media_id": ${names.distinct().indexOf(it) + 1}, "duration_ms": 5000, "fit": "contain"}""" }
+        app.state.connection = Connection("http://127.0.0.1:9", null, "token")
+        app.state.active = Manifest.parse(
+            "r1",
+            """{"device": {"name": "Lobby", "timezone": "UTC", "rotation": $rotation, "volume": 50}, "default_playlist": 1,
+                "playlists": [{"id": 1, "name": "P", "items": $items}], "schedules": [], "media": $media}""",
+        )
+        // The process starts again and finds the stored state.
+        app.onCreate()
+    }
+
+    private fun await(what: String, condition: () -> Boolean) {
+        val end = System.nanoTime() + 15_000_000_000
+        while (!condition()) {
+            assertTrue("timed out: $what", System.nanoTime() < end)
+            Thread.sleep(20)
+            // ExoPlayer needs a clock that moves; Robolectric's stands still.
+            shadowOf(activity.mainLooper).idleFor(Duration.ofMillis(20))
+        }
+    }
+
+    @Test
+    fun `asks for the server and rejects a bad address`() {
+        launch()
+        assertTrue(visible(R.id.address) && visible(R.id.connect))
+        activity.findViewById<EditText>(R.id.address).setText("not an address")
+        view(R.id.connect).performClick()
+        assertEquals(activity.getString(R.string.address_invalid), activity.findViewById<EditText>(R.id.address).error.toString())
+        activity.findViewById<EditText>(R.id.address).setText("127.0.0.1:9")
+        view(R.id.connect).performClick()
+        await("the failed connection is shown") {
+            "http://127.0.0.1:9" in (activity.findViewById<EditText>(R.id.address).error?.toString() ?: "")
+        }
+        assertNull(app.state.connection)
+    }
+
+    @Test
+    fun `shows stored content without a server`() {
+        store("poster.png")
+        launch()
+        assertFalse(visible(R.id.message))
+        await("the image is on the screen") { visible(R.id.image) }
+        assertEquals(listOf("poster.png"), app.agent.inUse.map { it.name })
+    }
+
+    @Test
+    fun `turns the stage for upright screens`() {
+        store("poster.png", rotation = 90)
+        launch()
+        val (root, stage) = view(android.R.id.content) to view(R.id.stage)
+        assertEquals(90f, stage.rotation)
+        assertNotEquals(root.width, root.height)
+        assertEquals(root.height to root.width, stage.layoutParams.width to stage.layoutParams.height)
+    }
+
+    @Test
+    fun `an unplayable video is skipped and the rest continues`() {
+        // Robolectric has no video decoder, which is exactly this situation.
+        store("red-2s.mp4", "poster.png")
+        launch()
+        await("the video is left out") { app.agent.inUse.map { it.name } == listOf("poster.png") }
+        await("the image is on the screen") { visible(R.id.image) }
+    }
+
+    @Test
+    fun `explains when nothing can be played`() {
+        store("red-2s.mp4")
+        launch()
+        await("the message appears") { visible(R.id.message) }
+        assertEquals("Lobby", text(R.id.title))
+        assertTrue(text(R.id.text).isNotEmpty())
+    }
+
+    @Test
+    fun `continues at the stored item after a restart`() {
+        store("poster.png", "poster.jpg")
+        app.state.position = Position(1, 1, 2, 1000)
+        launch()
+        controller.pause().stop()
+        await("the position is stored again") { app.state.position != Position(1, 1, 2, 1000) }
+        assertEquals(1 to 2L, app.state.position!!.let { it.index to it.mediaId })
+        controller.start().resume()
+    }
+
+    @Test
+    fun `the menu offers the home app and can be closed`() {
+        store("poster.png")
+        launch()
+        @Suppress("DEPRECATION")
+        if (android.os.Build.VERSION.SDK_INT < 33) activity.onBackPressed()
+        else activity.onKeyDown(android.view.KeyEvent.KEYCODE_MENU, android.view.KeyEvent(0, android.view.KeyEvent.KEYCODE_MENU))
+        assertTrue(visible(R.id.menu))
+        assertTrue("http://127.0.0.1:9" in text(R.id.info))
+        activity.findViewById<Button>(R.id.home).performClick()
+        val home = ComponentName(app, "org.signox.player.Home")
+        assertEquals(PackageManager.COMPONENT_ENABLED_STATE_ENABLED, app.packageManager.getComponentEnabledSetting(home))
+        view(R.id.resume).performClick()
+        assertFalse(visible(R.id.menu))
+    }
+
+    @Test
+    fun `changing the server needs two presses and deletes everything`() {
+        store("poster.png")
+        launch()
+        activity.onKeyDown(android.view.KeyEvent.KEYCODE_MENU, android.view.KeyEvent(0, android.view.KeyEvent.KEYCODE_MENU))
+        view(R.id.server).performClick()
+        assertTrue(app.state.connection != null)
+        view(R.id.server).performClick()
+        await("back to setup") { visible(R.id.address) }
+        assertNull(app.state.connection)
+        assertNull(app.agent.active)
+    }
+
+    @Test
+    fun `opens after booting`() {
+        val app = app
+        StartReceiver().onReceive(app, Intent(Intent.ACTION_BOOT_COMPLETED))
+        assertEquals(MainActivity::class.java.name, shadowOf(app).nextStartedActivity.component!!.className)
+        StartReceiver().onReceive(app, Intent("something.else"))
+        assertNull(shadowOf(app).nextStartedActivity)
+    }
+
+    @Before
+    fun quiet() {
+        // Robolectric replaces the process, so the handler must not end it.
+        Thread.setDefaultUncaughtExceptionHandler(null)
+    }
+}

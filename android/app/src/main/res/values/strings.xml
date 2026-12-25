@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Signox</string>
+
+    <string name="setup_title">Connect to your Signox server</string>
+    <string name="setup_text">Enter the address that you use to open the dashboard.</string>
+    <string name="setup_hint">signage.local or https://signage.example.com</string>
+    <string name="connect">Connect</string>
+    <string name="connecting">Connecting…</string>
+    <string name="address_invalid">This is not a valid address.</string>
+    <string name="connect_failed">No connection to %1$s: %2$s</string>
+    <string name="certificate_title">Unknown certificate</string>
+    <string name="certificate_text">This device cannot verify the certificate of %1$s. Continue only if this fingerprint matches the certificate of your server:\n\n%2$s</string>
+    <string name="trust">Trust this certificate</string>
+    <string name="cancel">Cancel</string>
+
+    <string name="pair_title">Pair this display</string>
+    <string name="pair_text">Open the dashboard, choose “Pair display” and enter this code.</string>
+    <string name="pair_waiting">Contacting %1$s…</string>
+    <string name="pair_failed">No connection to %1$s. Trying again. (%2$s)</string>
+
+    <string name="downloading">Downloading content, %1$s left</string>
+    <string name="idle">Nothing is assigned to this display at the moment.</string>
+    <string name="cannot_play">The assigned content cannot be played. The dashboard shows the reason.</string>
+    <string name="sync_failed">The last update failed: %1$s</string>
+
+    <string name="menu_info">Server: %1$s\nVersion %2$s</string>
+    <string name="menu_resume">Back to playback</string>
+    <string name="menu_overlay">Allow start after a restart</string>
+    <string name="menu_overlay_text">Turn on “Display over other apps” for Signox. Android requires it for the automatic start.</string>
+    <string name="menu_overlay_missing">This device has no such setting. Use Signox as the home app instead.</string>
+    <string name="menu_home_on">Offer Signox as home app</string>
+    <string name="menu_home_off">Stop offering Signox as home app</string>
+    <string name="menu_server">Change server</string>
+    <string name="menu_server_confirm">Change server and delete content?</string>
+    <string name="menu_exit">Close Signox</string>
+</resources>
