@@ -123,12 +123,17 @@ class Agent(
     }
 
     /** Uses another server from now on. Content of the old one is dropped. */
-    fun connect(server: String, pin: String?) {
+    fun connect(server: String, pin: String?) = change(Connection(server, pin))
+
+    /** Forgets the server and all content. */
+    fun disconnect() = change(null)
+
+    private fun change(connection: Connection?) {
         val restart = running != null
         stop()
         synchronized(content) {
             forget()
-            state.connection = Connection(server, pin)
+            state.connection = connection
         }
         listener.onContent()
         if (restart) start()
@@ -309,6 +314,8 @@ class Agent(
                 pending = null
             }
             listener.onContent()
+            // The next round can wait long for news; do not keep old files until then.
+            clean()
         }
         if (media.missing(target).isEmpty()) session.set(SyncState())
     }
