@@ -1,0 +1,88 @@
+#!/bin/sh
+# Checks a deployment from the outside, using only curl.
+#
+#   scripts/smoke-test.sh native             starts the local release binary
+#   scripts/smoke-test.sh docker             builds and starts an isolated Compose project
+#
+# Covers: health check, dashboard, first-run setup, upload, playlist, pairing,
+# manifest, download with resume, restart with data, backup and restore.
+set -eu
+cd "$(dirname "$0")/.."
+mode=${1:-native}
+root=$PWD
+work=$(mktemp -d)
+port=${SMOKE_PORT:-18080}
+base=http://127.0.0.1:$port
+password=smoke-$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')
+pid=
+
+step() { printf '%-46s' "$1"; }
+ok() { echo ok; }
+fail() { echo "FAILED: $1"; [ -f "$work/log" ] && tail -20 "$work/log"; exit 1; }
+
+compose() { SIGNOX_ADMIN_PASSWORD=$password SIGNOX_BIND=127.0.0.1 SIGNOX_PORT=$port SIGNOX_BACKUP_DIR=$work/backups \
+    docker compose -p signox-smoke -f compose.yaml "$@"; }
+binary() { SIGNOX_LISTEN=127.0.0.1:$port SIGNOX_DATA_DIR=$data SIGNOX_WEB_DIR=$root/web/dist \
+    SIGNOX_ADMIN_PASSWORD=$password exec "$root/target/release/signox-server" "$@"; }
+
+if [ "$mode" = docker ]; then
+    start() { compose up -d --build --wait >"$work/log" 2>&1; }
+    stop() { compose stop >"$work/log" 2>&1; }
+    run() { compose run --rm cms "$@" >"$work/log" 2>&1; }
+    health() { compose exec -T cms /signox-server healthcheck; }
+    backups=/backups
+    mkdir -p "$work/backups"; chmod 777 "$work/backups"
+    cleanup() { compose down -v >/dev/null 2>&1 || true; rm -rf "$work"; }
+else
+    data=$work/data
+    start() { binary serve >>"$work/log" 2>&1 & pid=$!; }
+    stop() { kill "$pid"; wait "$pid" || true; pid=; }
+    # Subshells, because binary() replaces the shell that calls it.
+    run() { (binary "$@") >>"$work/log" 2>&1; }
+    health() { (binary healthcheck); }
+    backups=$work
+    cleanup() { [ -z "$pid" ] || kill "$pid" 2>/dev/null || true; rm -rf "$work"; }
+fi
+trap cleanup EXIT INT TERM
+
+api() { method=$1 path=$2; shift 2
+    curl -sS --fail-with-body -b "$work/cookies" -c "$work/cookies" -X "$method" -H 'x-signox-request: 1' "$base$path" "$@"; }
+json() { api "$1" "$2" -H 'content-type: application/json' -d "$3"; }
+field() { sed -n "s/.*\"$1\":\"\{0,1\}\([^\",}]*\).*/\1/p" | head -1; }
+ready() { for _ in $(seq 100); do curl -sf "$base/healthz" >/dev/null 2>&1 && return; sleep 0.1; done; fail "no answer"; }
+
+halt() { stop; ! curl -s -o /dev/null "$base/healthz" || fail "still running"; }
+
+step "start"; start || fail "start"; ready; ok
+step "health check command"; health || fail "unhealthy"; ok
+step "dashboard is served"; curl -sf "$base/" | grep -q '<title>Signox' || fail "no dashboard"; ok
+step "management needs a login"
+[ "$(curl -s -o /dev/null -w '%{http_code}' "$base/api/media")" = 401 ] || fail "not protected"; ok
+step "login"; json POST /api/session "{\"username\":\"admin\",\"password\":\"$password\"}" >/dev/null || fail login; ok
+step "upload two videos"
+a=$(api POST '/api/media?name=red.mp4' --data-binary @testdata/media/red-2s.mp4 | field id)
+b=$(api POST '/api/media?name=blue.mp4' --data-binary @testdata/media/blue-3s.mp4 | field id)
+[ -n "$a" ] && [ -n "$b" ] || fail upload; ok
+step "create and assign a playlist"
+p=$(json POST /api/playlists "{\"name\":\"Loop\",\"items\":[{\"media_id\":$a},{\"media_id\":$b}]}" | field id)
+json PUT /api/settings "{\"timezone\":\"Europe/Berlin\",\"default_playlist_id\":$p}" >/dev/null || fail settings; ok
+step "pair a display"
+offer=$(json POST /api/device/pairing '{"model":"smoke"}'); code=$(echo "$offer" | field code); token=$(echo "$offer" | field secret)
+json POST /api/devices/pair "{\"code\":\"$code\",\"name\":\"Smoke\"}" >/dev/null || fail pairing; ok
+device() { curl -sS -f -H "authorization: Bearer $token" "$@"; }
+step "manifest contains both videos"
+[ "$(device "$base/api/device/manifest" | grep -o '"sha256"' | wc -l | tr -d ' ')" = 2 ] || fail manifest; ok
+step "download resumes and is identical"
+device -r 0-4999 -o "$work/video" "$base/api/device/media/$a"
+device -C - -o "$work/video" "$base/api/device/media/$a"
+cmp "$work/video" testdata/media/red-2s.mp4 || fail different; ok
+step "backup while running"
+if [ "$mode" = docker ]; then compose exec -T cms /signox-server backup $backups/one >/dev/null; else run backup $backups/one; fi || fail backup; ok
+step "restart keeps the data"; halt; start; ready
+device -o /dev/null "$base/api/device/manifest" || fail "pairing lost"; ok
+step "restore brings back deleted content"
+json PUT /api/settings '{"timezone":"UTC","default_playlist_id":null}' >/dev/null
+api DELETE "/api/playlists/$p" >/dev/null
+halt; run restore $backups/one --replace || fail restore; start; ready
+[ "$(device "$base/api/device/manifest" | grep -o '"sha256"' | wc -l | tr -d ' ')" = 2 ] || fail "content missing"; ok
+echo "All checks passed ($mode)."

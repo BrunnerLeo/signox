@@ -1,0 +1,11 @@
+# HTTPS without a reverse proxy:
+#   docker compose -f compose.yaml -f compose.tls.yaml up -d
+# Expects cert.pem and key.pem, readable by user 10001, in SIGNOX_TLS_DIR.
+services:
+  cms:
+    environment:
+      SIGNOX_TLS_CERT: /tls/cert.pem
+      SIGNOX_TLS_KEY: /tls/key.pem
+      SIGNOX_SECURE_COOKIES: "true"
+    volumes:
+      - ${SIGNOX_TLS_DIR:-./tls}:/tls:ro
