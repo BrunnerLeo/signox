@@ -94,6 +94,9 @@ each file verified by its SHA-256. The CMS keeps running meanwhile.
 scripts/backup.sh             # writes backups/signox-<time>, keeps the last 14
 ```
 
+The script must run as root to delete old backups, because they belong to user
+10001.
+
 Backups contain password hashes, hashes of device credentials and all media.
 Store them accordingly, and copy them to another machine.
 
