@@ -1,0 +1,66 @@
+use std::{
+    path::Path,
+    sync::{Arc, Mutex, PoisonError},
+};
+
+use rusqlite::Connection;
+
+use crate::error::{ApiError, ApiResult};
+
+/// Applied in order; `PRAGMA user_version` counts the ones already applied.
+/// Never edit an entry that has been released, append a new one.
+const MIGRATIONS: &[&str] = &[include_str!("schema.sql")];
+
+/// One SQLite connection. Statements are short, so a mutex on the blocking
+/// pool is simpler than a connection pool and uses less memory.
+#[derive(Clone)]
+pub struct Db(Arc<Mutex<Connection>>);
+
+impl Db {
+    pub fn open(path: &Path) -> Result<Self, String> {
+        let mut conn = Connection::open(path).map_err(|e| e.to_string())?;
+        prepare(&mut conn).map_err(|e| format!("cannot open {}: {e}", path.display()))?;
+        Ok(Self(Arc::new(Mutex::new(conn))))
+    }
+
+    /// Runs `f` on the blocking pool with exclusive access to the database.
+    pub async fn call<T: Send + 'static>(
+        &self,
+        f: impl FnOnce(&mut Connection) -> ApiResult<T> + Send + 'static,
+    ) -> ApiResult<T> {
+        let conn = self.0.clone();
+        tokio::task::spawn_blocking(move || {
+            // A panic cannot leave a transaction open: dropping it rolls back.
+            f(&mut conn.lock().unwrap_or_else(PoisonError::into_inner))
+        })
+        .await
+        .map_err(ApiError::internal)?
+    }
+}
+
+fn prepare(conn: &mut Connection) -> Result<(), Box<dyn std::error::Error>> {
+    conn.busy_timeout(std::time::Duration::from_secs(10))?;
+    conn.pragma_update(None, "journal_mode", "WAL")?;
+    conn.pragma_update(None, "synchronous", "FULL")?;
+    conn.pragma_update(None, "foreign_keys", true)?;
+    conn.pragma_update(None, "cache_size", -2048)?;
+    conn.set_prepared_statement_cache_capacity(64);
+
+    let applied: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    let applied = usize::try_from(applied)?;
+    if applied > MIGRATIONS.len() {
+        return Err("the database was created by a newer Signox version".into());
+    }
+    for (index, sql) in MIGRATIONS.iter().enumerate().skip(applied) {
+        let tx = conn.transaction()?;
+        tx.execute_batch(sql)?;
+        tx.pragma_update(None, "user_version", i64::try_from(index + 1)?)?;
+        tx.commit()?;
+    }
+    Ok(())
+}
+
+pub fn is_unique_violation(e: &rusqlite::Error) -> bool {
+    e.sqlite_error()
+        .is_some_and(|e| e.extended_code.get() == rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE)
+}

@@ -1,0 +1,32 @@
+[package]
+name = "signox-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+signox-core = { path = "../signox-core" }
+argon2 = "0.6"
+axum = { version = "0.8", default-features = false, features = ["json", "query", "tokio", "http1"] }
+axum-server = { version = "0.9", features = ["tls-rustls-ring"] }
+getrandom = "0.4"
+hyper-util = { version = "0.1", default-features = false, features = ["tokio", "server-auto", "http1"] }
+imagesize = { version = "0.15", default-features = false, features = ["jpeg", "png", "webp"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
+rustix = { version = "1", features = ["fs"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "fs", "signal", "sync", "time", "io-util", "net"] }
+tokio-stream = { version = "0.1", default-features = false }
+tower = { version = "0.5", default-features = false, features = ["util"] }
+tower-http = { version = "0.7", features = ["fs", "set-header"] }
+tracing = { version = "0.1", default-features = false, features = ["std"] }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter", "ansi"] }
+
+[dev-dependencies]
+http-body-util = "0.1"
+tempfile = "3"

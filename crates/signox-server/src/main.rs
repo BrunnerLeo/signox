@@ -1,0 +1,212 @@
+use std::{
+    io::{Read, Write},
+    net::{Ipv4Addr, SocketAddr, TcpStream},
+    path::Path,
+    process::ExitCode,
+    time::Duration,
+};
+
+use axum_server::{Handle, tls_rustls::RustlsConfig};
+use hyper_util::rt::TokioTimer;
+use signox_server::{
+    app::{App, Ctx, health_router, router},
+    auth, backup,
+    config::{self, Config},
+    db::Db,
+};
+
+const USAGE: &str = "\
+Signox CMS
+
+Usage: signox-server [COMMAND]
+
+Commands:
+  serve                          Run the server (default)
+  healthcheck                    Exit with 0 if the local server is healthy
+  backup <DIR>                   Write a backup to a new directory
+  restore <DIR> [--replace]      Restore a backup while the server is stopped
+  set-password <USER>            Read a password from standard input and set it
+
+Configuration is read from SIGNOX_* environment variables; see docs/installation.md.";
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let result = match args.as_slice() {
+        [] | ["serve"] => serve(),
+        ["healthcheck"] => healthcheck(),
+        ["backup", dir] => config().and_then(|c| {
+            let files = backup::create(&c.data_dir, Path::new(dir))?;
+            println!("Backup with {files} media files written to {dir}");
+            Ok(())
+        }),
+        ["restore", dir] => restore(dir, false),
+        ["restore", dir, "--replace"] | ["restore", "--replace", dir] => restore(dir, true),
+        ["set-password", user] => set_password(user),
+        ["help" | "-h" | "--help"] => {
+            println!("{USAGE}");
+            Ok(())
+        }
+        ["-V" | "--version"] => {
+            println!("signox-server {}", env!("CARGO_PKG_VERSION"));
+            Ok(())
+        }
+        _ => Err(format!("unknown command\n\n{USAGE}")),
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(message) => {
+            eprintln!("error: {message}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn config() -> Result<Config, String> {
+    Config::from_env()
+}
+
+fn restore(dir: &str, replace: bool) -> Result<(), String> {
+    let files = backup::restore(&config()?.data_dir, Path::new(dir), replace)?;
+    println!("Restored {files} media files from {dir}");
+    Ok(())
+}
+
+fn set_password(user: &str) -> Result<(), String> {
+    let mut password = String::new();
+    std::io::stdin()
+        .read_line(&mut password)
+        .map_err(|e| e.to_string())?;
+    let password = password.trim_end_matches(['\r', '\n']).to_owned();
+    let dir = config()?.data_dir;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let db = Db::open(&dir.join("signox.db"))?;
+    let user = user.to_owned();
+    runtime()?
+        .block_on(db.call(move |c| auth::set_password(c, &user, &password)))
+        .map_err(|e| e.message)?;
+    println!("Password set. All sessions of this user have ended.");
+    Ok(())
+}
+
+fn runtime() -> Result<tokio::runtime::Runtime, String> {
+    tokio::runtime::Builder::new_multi_thread()
+        // Requests wait for disks and networks, not for CPUs.
+        .worker_threads(std::thread::available_parallelism().map_or(2, |n| n.get().min(4)))
+        .max_blocking_threads(32)
+        .enable_all()
+        .build()
+        .map_err(|e| e.to_string())
+}
+
+fn healthcheck() -> Result<(), String> {
+    let config = config()?;
+    let port = if config.tls.is_some() {
+        config.health_port
+    } else {
+        config.listen.port()
+    };
+    let timeout = Duration::from_secs(4);
+    let request = || -> std::io::Result<String> {
+        let mut stream =
+            TcpStream::connect_timeout(&SocketAddr::from((Ipv4Addr::LOCALHOST, port)), timeout)?;
+        stream.set_read_timeout(Some(timeout))?;
+        stream
+            .write_all(b"GET /healthz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")?;
+        let mut response = String::new();
+        stream.read_to_string(&mut response)?;
+        Ok(response)
+    };
+    match request() {
+        Ok(response) if response.starts_with("HTTP/1.1 200") => Ok(()),
+        Ok(response) => Err(response.lines().next().unwrap_or("empty response").into()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+fn serve() -> Result<(), String> {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_env("SIGNOX_LOG")
+                .unwrap_or_else(|_| "info".into()),
+        )
+        .init();
+    let config = config()?;
+    let (app, setup_code) = App::open(config)?;
+    runtime()?.block_on(run(app, setup_code))
+}
+
+async fn run(app: Ctx, setup_code: String) -> Result<(), String> {
+    let config = app.config.clone();
+    if app
+        .db
+        .call(|c| auth::has_users(c))
+        .await
+        .map_err(|e| e.message)?
+    {
+        // Nothing to do; the configured password applies to the first start only.
+    } else if let Some((user, password)) = config::initial_admin()? {
+        app.db
+            .call(move |c| auth::set_password(c, &user, &password))
+            .await
+            .map_err(|e| format!("cannot create the administrator: {}", e.message))?;
+        tracing::info!("created the administrator from the configuration");
+    } else {
+        tracing::info!(
+            "no administrator exists yet; open the dashboard and enter setup code {setup_code}"
+        );
+    }
+    if !config.web_dir.join("index.html").is_file() {
+        tracing::warn!(dir = %config.web_dir.display(), "dashboard files not found; only the API is available");
+    }
+
+    let handle = Handle::new();
+    tokio::spawn(shutdown(app.clone(), handle.clone()));
+    let service = router(app.clone()).into_make_service_with_connect_info::<SocketAddr>();
+    let scheme = if config.tls.is_some() {
+        "https"
+    } else {
+        "http"
+    };
+    tracing::info!("listening on {scheme}://{}", config.listen);
+    let outcome = if let Some((cert, key)) = &config.tls {
+        let tls = RustlsConfig::from_pem_file(cert, key)
+            .await
+            .map_err(|e| format!("cannot load the TLS certificate: {e}"))?;
+        let health = SocketAddr::from((Ipv4Addr::LOCALHOST, config.health_port));
+        tokio::spawn(axum_server::bind(health).serve(health_router(app).into_make_service()));
+        let mut server = axum_server::bind_rustls(config.listen, tls).handle(handle);
+        limit_headers(server.http_builder());
+        server.serve(service).await
+    } else {
+        let mut server = axum_server::bind(config.listen).handle(handle);
+        limit_headers(server.http_builder());
+        server.serve(service).await
+    };
+    outcome.map_err(|e| format!("cannot serve on {}: {e}", config.listen))?;
+    tracing::info!("stopped");
+    Ok(())
+}
+
+/// Drops connections that never finish sending their request headers.
+fn limit_headers(
+    builder: &mut hyper_util::server::conn::auto::Builder<hyper_util::rt::TokioExecutor>,
+) {
+    builder
+        .http1()
+        .timer(TokioTimer::new())
+        .header_read_timeout(Duration::from_secs(20))
+        .max_buf_size(64 * 1024);
+}
+
+async fn shutdown(app: Ctx, handle: Handle<SocketAddr>) {
+    let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        .expect("signal handlers can be installed");
+    tokio::select! {
+        _ = terminate.recv() => {}
+        _ = tokio::signal::ctrl_c() => {}
+    }
+    tracing::info!("shutting down");
+    app.stop();
+    handle.graceful_shutdown(Some(Duration::from_secs(8)));
+}

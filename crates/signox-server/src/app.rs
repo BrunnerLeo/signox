@@ -1,0 +1,271 @@
+use std::{
+    collections::HashMap,
+    fs, io,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, PoisonError},
+};
+
+use axum::{
+    Json, Router,
+    extract::{DefaultBodyLimit, State},
+    http::{HeaderName, HeaderValue, StatusCode, header},
+    response::IntoResponse,
+    routing::{delete, get, patch, post, put},
+};
+use rustix::fs::{FlockOperation, flock};
+use serde_json::json;
+use tokio::sync::{Semaphore, watch};
+use tower_http::{services::ServeDir, set_header::SetResponseHeaderLayer};
+
+use crate::{
+    auth,
+    config::Config,
+    db::Db,
+    device_api, devices,
+    error::{ApiError, ApiResult},
+    media, playlists,
+    ratelimit::RateLimiter,
+    schedules, settings,
+    util::{now_ms, pairing_code, sha256_hex},
+};
+
+pub type Ctx = Arc<App>;
+
+/// State shared by all requests.
+pub struct App {
+    pub config: Config,
+    pub db: Db,
+    pub(crate) limits: RateLimiter,
+    pub(crate) hash_slots: Semaphore,
+    pub(crate) setup_code_hash: String,
+    /// Incremented after every change that could affect a player.
+    changes: watch::Sender<u64>,
+    /// Set once the server begins to shut down, to release long polls.
+    pub(crate) stopping: watch::Sender<bool>,
+    /// Last contact per device. Kept in memory because players make contact
+    /// far more often than is worth writing to disk.
+    last_seen: Mutex<HashMap<i64, i64>>,
+    _lock: fs::File,
+}
+
+/// Takes the exclusive lock on a data directory, so that a second server or a
+/// restore cannot run on files that are in use.
+pub fn lock_data_dir(dir: &Path) -> Result<fs::File, String> {
+    let describe = |e: io::Error| format!("cannot use the data directory {}: {e}", dir.display());
+    fs::create_dir_all(dir).map_err(describe)?;
+    let file = fs::File::create(dir.join(".lock")).map_err(describe)?;
+    flock(&file, FlockOperation::NonBlockingLockExclusive)
+        .map_err(|_| format!("another Signox process is using {}", dir.display()))?;
+    Ok(file)
+}
+
+impl App {
+    /// Opens the data directory. The second value is the setup code, which works
+    /// only while no administrator exists.
+    pub fn open(config: Config) -> Result<(Ctx, String), String> {
+        let lock = lock_data_dir(&config.data_dir)?;
+        let dir = &config.data_dir;
+        let tmp = dir.join("tmp");
+        // Whatever is in here belongs to uploads that never finished.
+        match fs::remove_dir_all(&tmp) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => {
+                return Err(format!("cannot clear {}: {e}", tmp.display()));
+            }
+            _ => {}
+        }
+        for sub in [tmp, dir.join("media"), dir.join("thumbs")] {
+            fs::create_dir_all(&sub)
+                .map_err(|e| format!("cannot create {}: {e}", sub.display()))?;
+        }
+        let db = Db::open(&dir.join("signox.db"))?;
+        let setup_code = format!("{}{}", pairing_code(), pairing_code());
+        let app = Arc::new(Self {
+            limits: RateLimiter::default(),
+            hash_slots: Semaphore::new(2),
+            setup_code_hash: sha256_hex(setup_code.as_bytes()),
+            changes: watch::Sender::new(0),
+            stopping: watch::Sender::new(false),
+            last_seen: Mutex::default(),
+            _lock: lock,
+            db,
+            config,
+        });
+        Ok((app, setup_code))
+    }
+
+    pub(crate) fn media_path(&self, sha256: &str) -> PathBuf {
+        self.config.data_dir.join("media").join(sha256)
+    }
+
+    pub(crate) fn thumb_path(&self, media_id: i64) -> PathBuf {
+        self.config
+            .data_dir
+            .join("thumbs")
+            .join(format!("{media_id}.jpg"))
+    }
+
+    /// Wakes every waiting player so it can compare its content.
+    pub(crate) fn changed(&self) {
+        self.changes.send_modify(|n| *n += 1);
+    }
+
+    pub(crate) fn watch_changes(&self) -> watch::Receiver<u64> {
+        self.changes.subscribe()
+    }
+
+    pub(crate) fn seen(&self, device: i64) {
+        self.last_seen
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(device, now_ms());
+    }
+
+    pub(crate) fn last_seen(&self, device: i64) -> Option<i64> {
+        self.last_seen
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&device)
+            .copied()
+    }
+
+    pub(crate) fn forget_device(&self, device: i64) {
+        self.last_seen
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&device);
+    }
+
+    /// Ends long polls so that a graceful shutdown completes quickly.
+    pub fn stop(&self) {
+        self.stopping.send_replace(true);
+    }
+
+    pub(crate) fn free_bytes(&self) -> ApiResult<(u64, u64)> {
+        let stat = rustix::fs::statvfs(&self.config.data_dir).map_err(io::Error::from)?;
+        Ok((stat.f_bavail * stat.f_frsize, stat.f_blocks * stat.f_frsize))
+    }
+}
+
+async fn health(State(app): State<Ctx>) -> ApiResult<Json<serde_json::Value>> {
+    app.db
+        .call(|c| Ok(c.query_row("SELECT count(*) FROM settings", [], |r| r.get::<_, i64>(0))?))
+        .await?;
+    Ok(Json(
+        json!({ "status": "ok", "version": env!("CARGO_PKG_VERSION") }),
+    ))
+}
+
+pub fn health_router(app: Ctx) -> Router {
+    Router::new().route("/healthz", get(health)).with_state(app)
+}
+
+pub fn router(app: Ctx) -> Router {
+    let uploads = Router::new()
+        .route("/api/media", post(media::upload))
+        .layer(DefaultBodyLimit::disable());
+
+    let api = Router::new()
+        .route("/api/setup", get(auth::setup_status).post(auth::setup))
+        .route(
+            "/api/session",
+            get(auth::session).post(auth::login).delete(auth::logout),
+        )
+        .route("/api/account/password", put(auth::change_password))
+        .route("/api/overview", get(settings::overview))
+        .route("/api/settings", get(settings::show).put(settings::update))
+        .route("/api/media", get(media::list))
+        .route(
+            "/api/media/{id}",
+            patch(media::rename).delete(media::remove),
+        )
+        .route("/api/media/{id}/content", get(media::content))
+        .route(
+            "/api/media/{id}/thumbnail",
+            get(media::thumbnail).put(media::set_thumbnail),
+        )
+        .route(
+            "/api/playlists",
+            get(playlists::list).post(playlists::create),
+        )
+        .route(
+            "/api/playlists/{id}",
+            get(playlists::show)
+                .put(playlists::update)
+                .delete(playlists::remove),
+        )
+        .route(
+            "/api/schedules",
+            get(schedules::list).post(schedules::create),
+        )
+        .route(
+            "/api/schedules/{id}",
+            put(schedules::update).delete(schedules::remove),
+        )
+        .route("/api/devices", get(devices::list))
+        .route("/api/devices/pair", post(devices::pair))
+        .route(
+            "/api/devices/{id}",
+            get(devices::show)
+                .put(devices::update)
+                .delete(devices::remove),
+        )
+        .route("/api/devices/{id}/credential", delete(devices::revoke))
+        .route("/api/devices/{id}/events", get(devices::events))
+        .route("/api/devices/{id}/timeline", get(devices::timeline))
+        .route("/api/device/pairing", post(device_api::pair_start))
+        .route("/api/device/pairing/poll", post(device_api::pair_poll))
+        .route("/api/device/manifest", get(device_api::manifest))
+        .route("/api/device/media/{id}", get(device_api::media))
+        .route("/api/device/status", post(device_api::status))
+        .route(
+            "/api/{*rest}",
+            axum::routing::any(|| async { ApiError::not_found("API endpoint") }),
+        )
+        .layer(DefaultBodyLimit::max(512 * 1024))
+        .layer(SetResponseHeaderLayer::if_not_present(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("no-store"),
+        ));
+
+    let web = ServeDir::new(&app.config.web_dir)
+        .precompressed_gzip()
+        .fallback(tower::service_fn(async |_| {
+            Ok::<_, std::convert::Infallible>((StatusCode::NOT_FOUND, "Not found").into_response())
+        }));
+
+    let mut router = Router::new()
+        .merge(uploads)
+        .merge(api)
+        .route("/healthz", get(health))
+        .fallback_service(web)
+        .with_state(app.clone());
+
+    // Media, scripts and styles come only from this server. blob: is needed to
+    // read a frame from a file before it is uploaded.
+    let headers = [
+        (
+            "content-security-policy",
+            "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; \
+             img-src 'self' blob:; media-src 'self' blob:; font-src 'self'; manifest-src 'self'; \
+             base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+        ),
+        ("x-content-type-options", "nosniff"),
+        ("x-frame-options", "DENY"),
+        ("referrer-policy", "no-referrer"),
+        ("cross-origin-opener-policy", "same-origin"),
+        ("cross-origin-resource-policy", "same-origin"),
+    ];
+    for (name, value) in headers {
+        router = router.layer(SetResponseHeaderLayer::overriding(
+            HeaderName::from_static(name),
+            HeaderValue::from_static(value),
+        ));
+    }
+    if app.config.tls.is_some() {
+        router = router.layer(SetResponseHeaderLayer::overriding(
+            header::STRICT_TRANSPORT_SECURITY,
+            HeaderValue::from_static("max-age=31536000"),
+        ));
+    }
+    router
+}

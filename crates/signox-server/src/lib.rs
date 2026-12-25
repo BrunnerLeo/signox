@@ -1,0 +1,18 @@
+//! Signox CMS: one process serving the management API, the device API, the
+//! media files and the dashboard.
+
+pub mod app;
+pub mod auth;
+pub mod backup;
+pub mod config;
+pub mod db;
+mod device_api;
+mod devices;
+mod error;
+mod media;
+mod playlists;
+mod probe;
+mod ratelimit;
+mod schedules;
+mod settings;
+pub mod util;
