@@ -1,0 +1,169 @@
+import { useState } from "preact/hooks";
+import { api, contentUrl, type Media } from "./api";
+import { bytes, duration, fileLabel } from "./format";
+import { Await, Button, Confirm, Dialog, Empty, Field, Icon, Thumb, toast, useLoad, useSubmit } from "./ui";
+import { addUploads, dismissUpload, type Upload, useUploads } from "./uploads";
+
+const ACCEPT = "video/mp4,video/quicktime,video/webm,image/jpeg,image/png,image/webp";
+const CODECS: Record<string, string> = {
+  avc1: "H.264", avc3: "H.264", hvc1: "HEVC", hev1: "HEVC", dvh1: "Dolby Vision", dvhe: "Dolby Vision",
+  vp08: "VP8", vp09: "VP9", av01: "AV1", mp4v: "MPEG-4",
+};
+
+export function describe(m: Media): string {
+  return [
+    m.duration_ms !== null && duration(m.duration_ms),
+    m.width && `${m.width}×${m.height}`,
+    m.codec ? CODECS[m.codec] : m.kind === "image" ? "Image" : "WebM",
+    bytes(m.size),
+  ]
+    .filter(Boolean)
+    .join(", ");
+}
+
+export function UploadButton() {
+  return (
+    <label class="button primary file">
+      Upload files
+      <input
+        type="file"
+        multiple
+        accept={ACCEPT}
+        onChange={(e) => {
+          addUploads(e.currentTarget.files ?? []);
+          e.currentTarget.value = "";
+        }}
+      />
+    </label>
+  );
+}
+
+const STATES = { waiting: "Waiting", sending: "Uploading", checking: "Checking the file", done: "Uploaded", failed: "Failed" };
+
+function UploadRow({ upload }: { upload: Upload }) {
+  return (
+    <li class={upload.state}>
+      <span class="grow">{upload.name}</span>
+      {upload.state === "failed" ? (
+        <span class="bad">{upload.error}</span>
+      ) : (
+        <>
+          <progress value={upload.progress} aria-label={`Upload of ${upload.name}`} />
+          <span>{STATES[upload.state]}</span>
+        </>
+      )}
+      <Button label={upload.state === "sending" ? "Cancel upload" : "Dismiss"} onClick={() => dismissUpload(upload.id)}>
+        <Icon name="close" />
+      </Button>
+    </li>
+  );
+}
+
+export function Library() {
+  const media = useLoad(api.media);
+  const uploads = useUploads(media.reload);
+  const [open, setOpen] = useState<Media | null>(null);
+  const [over, setOver] = useState(false);
+  return (
+    <div
+      class={over ? "drop over" : "drop"}
+      onDragOver={(e) => (e.preventDefault(), setOver(true))}
+      onDragLeave={(e) => e.currentTarget === e.target && setOver(false)}
+      onDrop={(e) => {
+        e.preventDefault();
+        setOver(false);
+        addUploads(e.dataTransfer?.files ?? []);
+      }}
+    >
+      <div class="title">
+        <h1>Library</h1>
+        <UploadButton />
+      </div>
+      {uploads.length > 0 && (
+        <ul class="uploads">
+          {uploads.map((u) => (
+            <UploadRow key={u.id} upload={u} />
+          ))}
+        </ul>
+      )}
+      <Await of={media}>
+        {(list) =>
+          list.length === 0 ? (
+            <Empty title="Upload your first video or image">
+              <p>Drop files here or use “Upload files”. MP4 with H.264 plays on every display.</p>
+            </Empty>
+          ) : (
+            <ul class="media-grid">
+              {list.map((m) => (
+                <li key={m.id}>
+                  <button type="button" onClick={() => setOpen(m)}>
+                    <Thumb media={m} />
+                    <strong>{fileLabel(m.name)}</strong>
+                    <span class="quiet">{describe(m)}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )
+        }
+      </Await>
+      {open && <MediaDialog media={open} onClose={() => setOpen(null)} onChanged={media.reload} />}
+    </div>
+  );
+}
+
+function MediaDialog({ media, onClose, onChanged }: { media: Media; onClose: () => void; onChanged: () => void }) {
+  const [name, setName] = useState(media.name);
+  const [deleting, setDeleting] = useState(false);
+  const form = useSubmit(async () => {
+    await api.renameMedia(media.id, name);
+    toast("Name saved");
+    onChanged();
+    onClose();
+  });
+  if (deleting) {
+    return (
+      <Confirm
+        onClose={() => setDeleting(false)}
+        question={{
+          title: `Delete “${media.name}”?`,
+          text: "The file is removed from the server. This cannot be undone.",
+          action: "Delete file",
+          run: async () => {
+            await api.deleteMedia(media.id);
+            toast("File deleted");
+            onChanged();
+            onClose();
+          },
+        }}
+      />
+    );
+  }
+  return (
+    <Dialog title={fileLabel(media.name)} onClose={onClose}>
+      <form onSubmit={form.onSubmit}>
+        <div class="preview">
+          {media.kind === "video" ? (
+            <video src={contentUrl(media.id)} controls muted preload="metadata" />
+          ) : (
+            <img src={contentUrl(media.id)} alt={`Preview of ${media.name}`} />
+          )}
+        </div>
+        <p class="quiet">{describe(media)}</p>
+        <Field label="Name" error={form.errorFor("name")}>
+          {(p) => <input {...p} value={name} onInput={(e) => setName(e.currentTarget.value)} maxLength={200} required />}
+        </Field>
+        <p>{media.used_in.length > 0 ? `Used in: ${media.used_in.join(", ")}` : "Not used in any playlist."}</p>
+        {form.formError()}
+        <footer>
+          <Button kind="danger" disabled={media.used_in.length > 0} onClick={() => setDeleting(true)}>
+            Delete file
+          </Button>
+          <Button kind="primary" type="submit" busy={form.busy} disabled={name === media.name}>
+            Save name
+          </Button>
+        </footer>
+      </form>
+    </Dialog>
+  );
+}

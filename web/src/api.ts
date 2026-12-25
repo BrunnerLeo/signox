@@ -1,0 +1,220 @@
+export interface Media {
+  id: number;
+  name: string;
+  kind: "video" | "image";
+  mime: string;
+  size: number;
+  width: number | null;
+  height: number | null;
+  duration_ms: number | null;
+  codec: string | null;
+  has_thumbnail: boolean;
+  created_at: number;
+  used_in: string[];
+}
+
+export interface PlaylistSummary {
+  id: number;
+  name: string;
+  item_count: number;
+  duration_ms: number | null;
+  updated_at: number;
+  used_by: string[];
+}
+
+export type Fit = "contain" | "cover";
+
+export interface PlaylistItem {
+  media_id: number;
+  duration_ms: number | null;
+  fit: Fit;
+}
+
+export interface Playlist extends PlaylistSummary {
+  items: PlaylistItem[];
+}
+
+export type Rule =
+  | { kind: "once"; start: string; end: string }
+  | {
+      kind: "weekly";
+      days: number[];
+      start_time: string;
+      end_time: string;
+      valid_from: string | null;
+      valid_until: string | null;
+    };
+
+export interface ScheduleInput {
+  name: string;
+  playlist_id: number;
+  priority: number;
+  enabled: boolean;
+  all_devices: boolean;
+  device_ids: number[];
+  rule: Rule;
+}
+
+export interface Schedule extends ScheduleInput {
+  id: number;
+}
+
+export interface DeviceStatus {
+  app_version: string;
+  os_version: string;
+  playback: "playing" | "idle" | "error";
+  playlist_id: number | null;
+  schedule_id: number | null;
+  media_id: number | null;
+  cache_bytes: number;
+  free_bytes: number;
+  pending_bytes: number;
+  sync_error: string | null;
+}
+
+export interface DeviceSettings {
+  name: string;
+  timezone: string | null;
+  default_playlist_id: number | null;
+  rotation: number;
+  volume: number;
+}
+
+export interface Device extends DeviceSettings {
+  id: number;
+  model: string;
+  paired: boolean;
+  online: boolean;
+  last_seen_at: number | null;
+  clock_skew_ms: number | null;
+  status: DeviceStatus | null;
+  in_sync: boolean;
+  expected_playlist_id: number | null;
+  expected_schedule_id: number | null;
+}
+
+export interface DeviceEvent {
+  id: number;
+  at: number;
+  code: string;
+  message: string;
+}
+
+export interface Segment {
+  start_ms: number;
+  end_ms: number;
+  schedule_id: number | null;
+  playlist_id: number | null;
+}
+
+export interface Timeline {
+  timezone: string;
+  segments: Segment[];
+}
+
+export interface Settings {
+  timezone: string;
+  default_playlist_id: number | null;
+}
+
+export interface Overview {
+  version: string;
+  media_count: number;
+  media_bytes: number;
+  storage_free_bytes: number;
+  storage_total_bytes: number;
+  max_upload_bytes: number;
+}
+
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string,
+    readonly field?: string,
+  ) {
+    super(message);
+  }
+}
+
+const HEADERS = { "x-signox-request": "1" };
+
+let onSignedOut = () => {};
+
+/** Called when the server no longer accepts the session. */
+export function setSignedOutHandler(handler: () => void): void {
+  onSignedOut = handler;
+}
+
+export function toError(status: number, text: string): ApiError {
+  try {
+    const { error } = JSON.parse(text);
+    return new ApiError(status, error.code, error.message, error.field);
+  } catch {
+    return new ApiError(status, "unexpected", `The server answered with status ${status}.`);
+  }
+}
+
+async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(`/api${path}`, {
+      method,
+      headers: body === undefined ? HEADERS : { ...HEADERS, "content-type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch {
+    throw new ApiError(0, "offline", "The server cannot be reached. Check the connection and try again.");
+  }
+  if (!response.ok) {
+    const error = toError(response.status, await response.text());
+    if (error.code === "unauthenticated") onSignedOut();
+    throw error;
+  }
+  return (response.status === 204 ? undefined : await response.json()) as T;
+}
+
+type User = { username: string };
+
+export const api = {
+  setupNeeded: () => call<{ needed: boolean }>("GET", "/setup"),
+  setup: (input: { setup_code: string; username: string; password: string }) => call<User>("POST", "/setup", input),
+  session: () => call<User>("GET", "/session"),
+  login: (input: { username: string; password: string }) => call<User>("POST", "/session", input),
+  logout: () => call<void>("DELETE", "/session"),
+  changePassword: (input: { current_password: string; password: string }) =>
+    call<void>("PUT", "/account/password", input),
+
+  overview: () => call<Overview>("GET", "/overview"),
+  settings: () => call<Settings>("GET", "/settings"),
+  saveSettings: (input: Settings) => call<Settings>("PUT", "/settings", input),
+
+  media: () => call<Media[]>("GET", "/media"),
+  renameMedia: (id: number, name: string) => call<Media>("PATCH", `/media/${id}`, { name }),
+  deleteMedia: (id: number) => call<void>("DELETE", `/media/${id}`),
+
+  playlists: () => call<PlaylistSummary[]>("GET", "/playlists"),
+  playlist: (id: number) => call<Playlist>("GET", `/playlists/${id}`),
+  createPlaylist: (name: string) => call<Playlist>("POST", "/playlists", { name }),
+  savePlaylist: (id: number, input: { name: string; items: PlaylistItem[] }) =>
+    call<Playlist>("PUT", `/playlists/${id}`, input),
+  deletePlaylist: (id: number) => call<void>("DELETE", `/playlists/${id}`),
+
+  schedules: () => call<Schedule[]>("GET", "/schedules"),
+  saveSchedule: (id: number | null, input: ScheduleInput) =>
+    id === null ? call<Schedule>("POST", "/schedules", input) : call<Schedule>("PUT", `/schedules/${id}`, input),
+  deleteSchedule: (id: number) => call<void>("DELETE", `/schedules/${id}`),
+
+  devices: () => call<Device[]>("GET", "/devices"),
+  device: (id: number) => call<Device>("GET", `/devices/${id}`),
+  pair: (input: { code: string; name?: string; device_id?: number }) => call<Device>("POST", "/devices/pair", input),
+  saveDevice: (id: number, input: DeviceSettings) => call<Device>("PUT", `/devices/${id}`, input),
+  deleteDevice: (id: number) => call<void>("DELETE", `/devices/${id}`),
+  revokeDevice: (id: number) => call<void>("DELETE", `/devices/${id}/credential`),
+  deviceEvents: (id: number) => call<DeviceEvent[]>("GET", `/devices/${id}/events`),
+  timeline: (id: number, hours: number) => call<Timeline>("GET", `/devices/${id}/timeline?hours=${hours}`),
+};
+
+export const contentUrl = (id: number) => `/api/media/${id}/content`;
+export const thumbnailUrl = (id: number) => `/api/media/${id}/thumbnail`;
+export const requestHeaders = HEADERS;
