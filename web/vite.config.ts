@@ -1,7 +1,6 @@
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
-import preact from "@preact/preset-vite";
 import { defineConfig, type Plugin } from "vite";
 
 /** Writes .gz files next to the text assets; the CMS serves them directly. */
@@ -19,7 +18,7 @@ const gzip: Plugin = {
 };
 
 export default defineConfig({
-  plugins: [preact(), gzip],
+  plugins: [gzip],
   build: { target: "es2022", assetsInlineLimit: 0, modulePreload: { polyfill: false } },
   server: { proxy: { "/api": "http://127.0.0.1:8080" } },
 });
