@@ -84,9 +84,8 @@ function ScheduleRow({ schedule: s, playlists, devices, groups, onEdit, onChange
       ...devices.filter((d) => s.device_ids.includes(d.id)).map((d) => d.name),
     ].join(", ") || "no display";
   const toggle = async () => {
-    const { id, ...input } = s;
     try {
-      await api.saveSchedule(id, { ...input, enabled: !s.enabled });
+      await api.setScheduleEnabled(s.id, !s.enabled);
     } catch (e) {
       toastError(e);
     }

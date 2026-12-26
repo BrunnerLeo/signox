@@ -420,6 +420,10 @@ pub enum Playback {
     Idle,
     /// Content is assigned but cannot be played.
     Error,
+    /// Keep a newer player's heartbeat and diagnostics even if its playback
+    /// state was introduced after this server was released.
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Deserialize)]

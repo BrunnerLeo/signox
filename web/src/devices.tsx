@@ -24,6 +24,7 @@ export function condition(d: Device): [Tone, string] {
   }
   if (d.status.playback === "error") return ["bad", "Cannot play its content"];
   if (d.status.playback === "idle") return ["quiet", "Nothing to show"];
+  if (d.status.playback !== "playing") return ["warn", "Unknown playback state"];
   return ["good", "Playing"];
 }
 

@@ -84,6 +84,11 @@ curl -b cookies -H 'X-Signox-Request: 1' --data-binary @promo.mp4 \
 
 `GET`, `POST /api/schedules`, `PUT`, `DELETE /api/schedules/{id}`
 
+Send `PATCH /api/schedules/{id}` with only `{"enabled":true}` or
+`{"enabled":false}` to toggle a schedule without replacing concurrent edits.
+The response contains the current schedule. A schedule whose last target
+was removed needs a display or group before it can be enabled again.
+
 ```json
 {"name": "Lunch", "playlist_id": 3, "priority": 50, "enabled": true,
  "all_devices": false, "device_ids": [1, 4], "group_ids": [2],
@@ -142,7 +147,7 @@ The webhook receives a POST with JSON when a display had no contact for
 `alert_after_minutes` (2 to 1440), and again when it returns:
 
 ```json
-{"event": "display_offline", "text": "Lobby has been offline for 5 minutes.",
+{"event": "display_offline", "text": "Display “Lobby” has been offline for 5 minutes.",
  "display": {"id": 1, "name": "Lobby"}}
 ```
 
@@ -218,4 +223,5 @@ its status.
 ```
 
 `playback` is `playing`, `idle` (nothing assigned) or `error` (nothing of the
-assigned content can be played).
+assigned content can be played). New playback state names from later players
+are accepted as `unknown`. Other fields and events still reach the dashboard.

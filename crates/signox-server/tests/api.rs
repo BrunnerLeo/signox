@@ -516,6 +516,7 @@ async fn every_management_endpoint_needs_a_session() {
         ("GET", "/api/schedules"),
         ("POST", "/api/schedules"),
         ("PUT", "/api/schedules/1"),
+        ("PATCH", "/api/schedules/1"),
         ("DELETE", "/api/schedules/1"),
         ("GET", "/api/player-app"),
         ("PUT", "/api/player-app?name=a.apk"),
@@ -535,6 +536,7 @@ async fn every_management_endpoint_needs_a_session() {
         ("GET", "/api/devices/1/timeline"),
         ("GET", "/api/device/manifest"),
         ("GET", "/api/device/media/1"),
+        ("GET", "/api/device/app"),
         ("POST", "/api/device/status"),
     ];
     for (method, path) in endpoints {
@@ -1228,9 +1230,46 @@ async fn status_reports_feed_monitoring() {
     let events = cms.get(&format!("/api/devices/{id}/events")).await.json();
     assert_eq!(events[0]["message"].as_str().unwrap().len(), 500);
 
-    report["playback"] = "dancing".into();
+    // Future players can add states without losing heartbeats and events.
+    report["playback"] = "paused".into();
+    post(report.to_string()).await.expect(204);
+    let updated = cms.get(&format!("/api/devices/{id}")).await.json();
+    assert_eq!(updated["status"]["playback"], "unknown");
+    report["playback"] = json!(false);
     post(report.to_string()).await.expect(422);
     post("x".repeat(600 * 1024)).await.expect(413);
+}
+
+#[tokio::test]
+async fn toggling_a_schedule_preserves_a_concurrent_edit() {
+    let cms = Cms::new().await;
+    let playlist = cms.playlist("Original", &[]).await;
+    let mut input = weekly(playlist);
+    let id = cms
+        .call("POST", "/api/schedules", input.clone())
+        .await
+        .expect(201)
+        .json()["id"]
+        .as_i64()
+        .unwrap();
+    let path = format!("/api/schedules/{id}");
+    input["name"] = "Edited in another window".into();
+    input["priority"] = 82.into();
+    input["rule"]["start_time"] = "10:00".into();
+    let mut edited = cms.call("PUT", &path, input).await.expect(200).json();
+    let updated = cms
+        .call("PATCH", &path, json!({"enabled":false}))
+        .await
+        .expect(200)
+        .json();
+    edited["enabled"] = false.into();
+    assert_eq!(updated, edited);
+    cms.call("PATCH", &path, json!({"enabled":true, "name":"lost"}))
+        .await
+        .expect(422);
+    cms.call("PATCH", "/api/schedules/999999", json!({"enabled":true}))
+        .await
+        .expect(404);
 }
 
 #[tokio::test]
@@ -1249,6 +1288,9 @@ async fn deleting_a_display_disables_schedules_that_only_it_had() {
         .await
         .error(401, "device_revoked");
     assert_eq!(cms.get("/api/schedules").await.json()[0]["enabled"], false);
+    cms.call("PATCH", "/api/schedules/1", json!({"enabled":true}))
+        .await
+        .error(422, "invalid");
 }
 
 // ---- Operations ----------------------------------------------------------------
@@ -1362,6 +1404,35 @@ async fn backups_restore_completely_and_reject_damage() {
             .contains("damaged")
     );
     assert!(!fresh.path().join("signox.db").exists());
+}
+
+#[tokio::test]
+async fn dashboard_revalidates_its_entry_point_and_caches_fingerprinted_assets_only() {
+    let cms = Cms::new().await;
+    let dir = &cms.app.config.web_dir;
+    std::fs::create_dir_all(dir.join("assets")).unwrap();
+    for path in [
+        "index.html",
+        "assets/index-X7Jn2_-A.js",
+        "assets/manifest.json",
+    ] {
+        std::fs::write(dir.join(path), "example").unwrap();
+    }
+    for path in ["/", "/index.html", "/assets/manifest.json"] {
+        let response = cms.get(path).await.expect(200);
+        assert_eq!(response.headers[header::CACHE_CONTROL], "no-cache");
+        assert_eq!(response.headers[header::VARY], "Accept-Encoding");
+    }
+    let asset = cms.get("/assets/index-X7Jn2_-A.js").await.expect(200);
+    assert_eq!(
+        asset.headers[header::CACHE_CONTROL],
+        "public, max-age=31536000, immutable"
+    );
+    let missing = cms.get("/assets/index-00000000.js").await.expect(404);
+    assert_ne!(
+        missing.headers.get(header::CACHE_CONTROL),
+        asset.headers.get(header::CACHE_CONTROL)
+    );
 }
 
 #[tokio::test]

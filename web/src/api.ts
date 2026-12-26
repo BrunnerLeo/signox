@@ -84,7 +84,7 @@ export interface PlayerApp {
 export interface DeviceStatus {
   app_version: string;
   os_version: string;
-  playback: "playing" | "idle" | "error";
+  playback: "playing" | "idle" | "error" | "unknown";
   playlist_id: number | null;
   schedule_id: number | null;
   media_id: number | null;
@@ -250,6 +250,7 @@ export const api = {
   deletePlaylist: (id: number) => call<void>("DELETE", `/playlists/${id}`),
 
   schedules: () => call<Schedule[]>("GET", "/schedules"),
+  setScheduleEnabled: (id: number, enabled: boolean) => call<Schedule>("PATCH", `/schedules/${id}`, { enabled }),
   saveSchedule: (id: number | null, input: ScheduleInput) =>
     id === null ? call<Schedule>("POST", "/schedules", input) : call<Schedule>("PUT", `/schedules/${id}`, input),
   deleteSchedule: (id: number) => call<void>("DELETE", `/schedules/${id}`),

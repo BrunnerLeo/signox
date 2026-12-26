@@ -23,7 +23,8 @@ impl Limit {
         match self {
             Limit::Password => (5.0, 12.0),
             Limit::PairStart => (10.0, 10.0),
-            Limit::PairPoll => (60.0, 1.0),
+            // Ten players behind the same NAT poll every three seconds.
+            Limit::PairPoll => (60.0, 0.2),
         }
     }
 }
@@ -92,6 +93,22 @@ mod tests {
         let later = now + Duration::from_secs(13);
         assert!(limiter.check_at(Limit::Password, a, later).is_ok());
         assert!(limiter.check_at(Limit::Password, a, later).is_err());
+    }
+
+    #[test]
+    fn ten_players_can_poll_through_one_router_without_starving_each_other() {
+        let limiter = RateLimiter::default();
+        let now = Instant::now();
+        let ip = "10.1.1.1".parse().unwrap();
+        for seconds in (0..600).step_by(3) {
+            for _ in 0..10 {
+                limiter
+                    .check_at(Limit::PairPoll, ip, now + Duration::from_secs(seconds))
+                    .unwrap();
+            }
+        }
+        let end = now + Duration::from_secs(600);
+        assert!((0..100).any(|_| limiter.check_at(Limit::PairPoll, ip, end).is_err()));
     }
 
     #[test]

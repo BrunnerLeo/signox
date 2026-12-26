@@ -212,6 +212,45 @@ pub async fn update(
     Ok(Json(save(&app, admin, Some(id), input).await?))
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Enabled {
+    enabled: bool,
+}
+
+/// A list toggle must not overwrite edits made since the list was loaded.
+pub async fn set_enabled(
+    State(app): State<Ctx>,
+    admin: Admin,
+    Id(id): Id,
+    Input(input): Input<Enabled>,
+) -> ApiResult<Json<Schedule>> {
+    let updated = app
+        .db
+        .change(admin, "Updated schedule", Some(id), move |c| {
+            let mut current = find(c, id)?;
+            if input.enabled
+                && !current.all_devices
+                && current.device_ids.is_empty()
+                && current.group_ids.is_empty()
+            {
+                return Err(ApiError::invalid(
+                    "device_ids",
+                    "Choose at least one display or group.",
+                ));
+            }
+            c.execute(
+                "UPDATE schedules SET enabled = ?1 WHERE id = ?2",
+                params![input.enabled, id],
+            )?;
+            current.enabled = input.enabled;
+            Ok(Json(current))
+        })
+        .await?;
+    app.changed();
+    Ok(updated)
+}
+
 async fn save(
     app: &Ctx,
     admin: Admin,

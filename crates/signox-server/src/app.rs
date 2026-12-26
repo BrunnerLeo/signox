@@ -7,14 +7,15 @@ use std::{
 
 use axum::{
     Json, Router,
-    extract::{DefaultBodyLimit, State},
-    http::{HeaderName, HeaderValue, StatusCode, header},
+    extract::{DefaultBodyLimit, Request, State},
+    http::{HeaderName, HeaderValue, header},
     response::IntoResponse,
     routing::{delete, get, patch, post, put},
 };
 use rustix::fs::{FlockOperation, flock};
 use serde_json::json;
 use tokio::sync::{Semaphore, watch};
+use tower::ServiceExt;
 use tower_http::{services::ServeDir, set_header::SetResponseHeaderLayer};
 
 use crate::{
@@ -186,6 +187,25 @@ pub fn health_router(app: Ctx) -> Router {
     Router::new().route("/healthz", get(health)).with_state(app)
 }
 
+/// Vite appends an eight-character digest to generated asset names. The
+/// index and unversioned resources must be revalidated after every upgrade.
+fn fingerprinted(path: &str) -> bool {
+    let Some((stem, _)) = path
+        .strip_prefix("/assets/")
+        .and_then(|p| p.rsplit_once('.'))
+    else {
+        return false;
+    };
+    stem.get(stem.len().saturating_sub(9)..)
+        .is_some_and(|suffix| {
+            suffix.len() == 9
+                && suffix.starts_with('-')
+                && suffix
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        })
+}
+
 pub fn router(app: Ctx) -> Router {
     let uploads = Router::new()
         .route("/api/media", post(media::upload))
@@ -237,7 +257,9 @@ pub fn router(app: Ctx) -> Router {
         )
         .route(
             "/api/schedules/{id}",
-            put(schedules::update).delete(schedules::remove),
+            put(schedules::update)
+                .patch(schedules::set_enabled)
+                .delete(schedules::remove),
         )
         .route("/api/groups", get(groups::list).post(groups::create))
         .route(
@@ -271,17 +293,32 @@ pub fn router(app: Ctx) -> Router {
             HeaderValue::from_static("no-store"),
         ));
 
-    let web = ServeDir::new(&app.config.web_dir)
-        .precompressed_gzip()
-        .fallback(tower::service_fn(async |_| {
-            Ok::<_, std::convert::Infallible>((StatusCode::NOT_FOUND, "Not found").into_response())
-        }));
+    let web = ServeDir::new(&app.config.web_dir).precompressed_gzip();
+    let static_files = tower::service_fn(move |request: Request| {
+        let web = web.clone();
+        async move {
+            let versioned = fingerprinted(request.uri().path());
+            let mut response = web.oneshot(request).await?.into_response();
+            let cache = if versioned && response.status().is_success() {
+                "public, max-age=31536000, immutable"
+            } else {
+                "no-cache"
+            };
+            response
+                .headers_mut()
+                .insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
+            response
+                .headers_mut()
+                .insert(header::VARY, HeaderValue::from_static("Accept-Encoding"));
+            Ok::<_, std::convert::Infallible>(response)
+        }
+    });
 
     let mut router = Router::new()
         .merge(uploads)
         .merge(api)
         .route("/healthz", get(health))
-        .fallback_service(web)
+        .fallback_service(static_files)
         .with_state(app.clone());
 
     // Media, scripts and styles come only from this server. blob: is needed to
