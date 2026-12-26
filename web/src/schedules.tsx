@@ -215,7 +215,10 @@ function ScheduleDialog({ schedule, playlists, devices, groups, onClose, onSaved
                     }
                   />
                   <span>
-                    <strong>{g.name}</strong>, group of {g.device_ids.length}
+                    <strong>{g.name}</strong>
+                    <span class="quiet members">
+                      {devices.filter((d) => g.device_ids.includes(d.id)).map((d) => d.name).join(", ") || "No displays yet"}
+                    </span>
                   </span>
                 </label>
               ))}
@@ -243,6 +246,7 @@ function ScheduleDialog({ schedule, playlists, devices, groups, onClose, onSaved
           {(p) => (
             <input
               {...p}
+              class="short"
               type="number"
               min="0"
               max="100"

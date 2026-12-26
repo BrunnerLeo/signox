@@ -141,8 +141,8 @@ function Alerts({ settings, onSaved }: { settings: Settings; onSaved: () => Prom
       <h2>Alerts</h2>
       <form onSubmit={form.onSubmit}>
         <Field
-          label="Webhook address"
-          hint="Signox posts a message here when a display goes offline and when it returns. Leave empty for no alerts."
+          label="Send alerts to"
+          hint="The webhook address of your chat or monitoring service. Signox posts a message there when a display goes offline and when it returns. Leave empty for no alerts."
           error={form.errorFor("alert_webhook_url")}
         >
           {(p) => (
@@ -200,6 +200,13 @@ function Updates({ app, onChanged }: { app: PlayerApp | null; onChanged: () => P
           <dt>Installed</dt>
           <dd>
             {app.displays === 0 ? "No display is paired" : `On ${app.installed} of ${app.displays} ${app.displays === 1 ? "display" : "displays"}`}
+            {app.displays > 0 && app.displays <= 40 && (
+              <span class="screens" aria-hidden="true">
+                {Array.from({ length: app.displays }, (_, i) => (
+                  <i key={i} class={i < app.installed ? "has" : undefined} />
+                ))}
+              </span>
+            )}
           </dd>
         </dl>
       )}
