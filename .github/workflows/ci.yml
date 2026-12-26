@@ -35,6 +35,8 @@ jobs:
         run: scripts/check.sh
       - name: Dashboard in Chrome
         run: cd web && npm run test:browser
+      - name: HTTPS and IPv6 probes
+        run: SIGNOX_SERVER_BINARY=target/debug/signox-server python3 scripts/test-transport.py
       - name: License texts are up to date
         run: python3 scripts/licenses.py --check
       - name: Release APK (unsigned)

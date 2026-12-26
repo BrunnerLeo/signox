@@ -15,6 +15,7 @@ for the structure.
 | Run the CMS | `cargo run -p signox-server` (reads `SIGNOX_*`) |
 | Player tests, lint, APKs | `cd android && ./gradlew :core:test :app:testDebugUnitTest :app:lintRelease :app:assembleDebug :app:assembleRelease` |
 | Deployment test | `scripts/smoke-test.sh native` or `docker` |
+| HTTPS, first password file and IPv6 | `python3 scripts/test-transport.py` with the release server or `SIGNOX_SERVER_BINARY` |
 | Player on a device or emulator (resets the player, restarts the device) | `python3 scripts/device-test.py <serial>` |
 | License texts, after a change of dependencies | `python3 scripts/licenses.py` |
 | Measurements | `cargo build --release && python3 scripts/measure.py` |

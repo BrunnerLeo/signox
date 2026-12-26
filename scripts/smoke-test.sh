@@ -116,13 +116,22 @@ device -r 0-4999 -o "$work/video" "$base/api/device/media/$a"
 device -C - -o "$work/video" "$base/api/device/media/$a"
 cmp "$work/video" testdata/media/red-2s.mp4 || fail different; ok
 step "backup while running"
-if [ "$mode" != native ]; then compose exec -T cms /signox-server backup $backups/one >/dev/null; else run backup $backups/one; fi || fail backup; ok
+live() {
+    if [ "$mode" != native ]; then
+        compose exec -T cms /signox-server "$@" >/dev/null
+    else
+        run "$@"
+    fi
+}
+live backup "$backups/one" || fail backup; ok
+step "rotate only timestamped backups"
+old="$backups/signox-20260101-000001"
+latest="$backups/signox-20260101-000002"
+live backup "$old" --keep 1 && live backup "$latest" --keep 1 || fail rotation
+if live verify-backup "$old" 2>/dev/null; then fail "old backup is still present"; fi
+live verify-backup "$latest" || fail "new backup missing"; ok
 step "verify backup before restore"
-if [ "$mode" != native ]; then
-    compose exec -T cms /signox-server verify-backup "$backups/one" >/dev/null
-else
-    run verify-backup "$backups/one"
-fi || fail verify
+live verify-backup "$backups/one" || fail verify
 ok
 step "restart keeps the data"; halt; start; ready
 device -o /dev/null "$base/api/device/manifest" || fail "pairing lost"; ok

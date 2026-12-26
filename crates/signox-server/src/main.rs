@@ -1,6 +1,6 @@
 use std::{
     io::{Read, Write},
-    net::{Ipv4Addr, SocketAddr, TcpStream},
+    net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream},
     path::Path,
     process::ExitCode,
     time::Duration,
@@ -114,15 +114,18 @@ fn runtime() -> Result<tokio::runtime::Runtime, String> {
 
 fn healthcheck() -> Result<(), String> {
     let config = config()?;
-    let port = if config.tls.is_some() {
-        config.health_port
+    let address = if config.tls.is_some() {
+        SocketAddr::from((Ipv4Addr::LOCALHOST, config.health_port))
+    } else if !config.listen.ip().is_unspecified() {
+        config.listen
+    } else if config.listen.is_ipv6() {
+        SocketAddr::from((Ipv6Addr::LOCALHOST, config.listen.port()))
     } else {
-        config.listen.port()
+        SocketAddr::from((Ipv4Addr::LOCALHOST, config.listen.port()))
     };
     let timeout = Duration::from_secs(4);
     let request = || -> std::io::Result<String> {
-        let mut stream =
-            TcpStream::connect_timeout(&SocketAddr::from((Ipv4Addr::LOCALHOST, port)), timeout)?;
+        let mut stream = TcpStream::connect_timeout(&address, timeout)?;
         stream.set_read_timeout(Some(timeout))?;
         stream
             .write_all(b"GET /healthz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")?;
@@ -194,7 +197,12 @@ async fn run(app: Ctx, setup_code: String) -> Result<(), String> {
             .await
             .map_err(|e| format!("cannot load the TLS certificate: {e}"))?;
         let health = SocketAddr::from((Ipv4Addr::LOCALHOST, config.health_port));
-        tokio::spawn(axum_server::bind(health).serve(health_router(app).into_make_service()));
+        // Bind before reporting a healthy TLS service. Otherwise a port
+        // conflict can leave the probe querying an unrelated process.
+        let health_server = TcpListener::bind(health)
+            .and_then(axum_server::from_tcp)
+            .map_err(|e| format!("cannot bind the health check at {health}: {e}"))?;
+        tokio::spawn(health_server.serve(health_router(app).into_make_service()));
         let mut server = axum_server::bind_rustls(config.listen, tls).handle(handle);
         limit_headers(server.http_builder());
         server.serve(service).await
