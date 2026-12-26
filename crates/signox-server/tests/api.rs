@@ -995,6 +995,9 @@ async fn invalid_schedules_are_rejected_with_the_field() {
             .await
             .error(422, "invalid");
         assert_eq!(error["field"], field);
+        if field == "days" {
+            assert_eq!(error["message"], "Select at least one weekday.");
+        }
     }
     let mut input = weekly(playlist);
     input["all_devices"] = false.into();

@@ -52,7 +52,7 @@ async function checkControls(page, section) {
   }
 }
 
-test("responsive dashboard, accessible controls, uploads, concurrent edits and accounts", { timeout: 60_000 }, async () => {
+async function dashboard(action) {
   const address = `127.0.0.1:${await freePort()}`;
   const base = `http://${address}`;
   const data = await mkdtemp(resolve(tmpdir(), "signox-browser-"));
@@ -84,6 +84,23 @@ test("responsive dashboard, accessible controls, uploads, concurrent edits and a
     await checkControls(page, "sign in");
     await field("Password").fill(password);
     await button("Sign in").click();
+    await button("Upload files").waitFor({ state: "attached" });
+    const post = async (path, data) => {
+      const result = await page.request.post(base + "/api/" + path, { data, headers: { "x-signox-request": "1" } });
+      assert.equal(result.ok(), true, path);
+      return result.json();
+    };
+    await action({ page, base, password, post, field, button });
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser?.close();
+    if (server.exitCode === null && server.kill()) await once(server, "exit");
+    await rm(data, { recursive: true, force: true });
+  }
+}
+
+test("responsive dashboard, accessible controls, uploads, concurrent edits and accounts", { timeout: 60_000 },
+  () => dashboard(async ({ page, base, password, post, field, button }) => {
     const sent = [];
     page.on("request", (r) => {
       if (r.method() === "POST" && new URL(r.url()).pathname === "/api/media") sent.push(r.url());
@@ -108,11 +125,6 @@ test("responsive dashboard, accessible controls, uploads, concurrent edits and a
 
     // Populate the wall through the real player and admin APIs using this
     // browser's session. A refresh should fetch neither video nor library.
-    const post = async (path, data) => {
-      const result = await page.request.post(base + "/api/" + path, { data, headers: { "x-signox-request": "1" } });
-      assert.equal(result.ok(), true, path);
-      return result.json();
-    };
     const files = await (await page.request.get(base + "/api/media")).json();
     const [file] = files;
     const poster = files.find((item) => item.mime === "image/jpeg");
@@ -233,10 +245,125 @@ test("responsive dashboard, accessible controls, uploads, concurrent edits and a
     await button("Sign in").waitFor();
     assert.deepEqual(await fetchImages(), [401, 401]);
     await previews.close();
-    assert.deepEqual(errors, []);
-  } finally {
-    await browser?.close();
-    if (server.exitCode === null && server.kill()) await once(server, "exit");
-    await rm(data, { recursive: true, force: true });
-  }
-});
+  }));
+
+test("a slow display poll can finish, report an error and recover on the next tick", { timeout: 30_000 },
+  () => dashboard(async ({ page }) => {
+    const gate = Promise.withResolvers();
+    let requests = 0;
+    await page.route("**/api/devices", async (route) => {
+      if (++requests > 1) return route.continue();
+      await gate.promise;
+      await route.fulfill({ status: 503, json: { error: { code: "busy", message: "Displays unavailable." } } });
+    });
+    const first = page.waitForRequest("**/api/devices");
+    await page.getByRole("link", { name: "Displays", exact: true }).click();
+    await first;
+    try {
+      await page.clock.fastForward(11_000);
+      await page.clock.fastForward(11_000);
+      await page.evaluate(() => fetch("/healthz").then((r) => r.text()));
+      assert.equal(requests, 1);
+    } finally {
+      gate.resolve();
+    }
+    const error = page.getByRole("alert").filter({ hasText: "Displays unavailable." });
+    await error.waitFor();
+    await page.clock.fastForward(11_000);
+    await page.getByRole("heading", { name: "No displays yet" }).waitFor();
+    assert.equal(requests, 2);
+    assert.equal(await error.count(), 0);
+  }));
+
+test("activity navigation cannot reuse an old cursor while a page is loading", { timeout: 30_000 },
+  () => dashboard(async ({ page, post, button }) => {
+    for (let i = 0; i < 51; i++) await post("playlists", { name: "List " + i });
+    await page.getByRole("link", { name: "Settings" }).click();
+    await button("Recent activity").click();
+    const older = button("Older");
+    await older.waitFor();
+    const first = await page.locator(".history li").first().innerText();
+    const gate = Promise.withResolvers();
+    await page.route("**/api/activity?before=*", async (route) => {
+      await gate.promise;
+      await route.continue();
+    });
+    const request = page.waitForRequest("**/api/activity?before=*");
+    try {
+      await older.click();
+      await request;
+      assert.equal(await older.isVisible() && await older.isEnabled(), false);
+    } finally {
+      gate.resolve();
+    }
+    await button("Newer").click();
+    await older.waitFor();
+    assert.equal(await page.locator(".history li").first().innerText(), first);
+    assert.equal(await button("Newer").count(), 0);
+  }));
+
+test("saving either settings form preserves the other draft and updates its revision", { timeout: 30_000 },
+  () => dashboard(async ({ page, base, field, button }) => {
+    await page.getByRole("link", { name: "Settings" }).click();
+    const pin = field("PIN for the menu of the players (optional)");
+    const minutes = field("Minutes without contact before the alert");
+    const save = async (name) => {
+      const reloaded = page.waitForResponse((r) => r.url() === base + "/api/settings" && r.request().method() === "GET");
+      await button(name).click();
+      const data = await (await reloaded).json();
+      await button(name).and(page.locator(':not([aria-busy="true"])')).waitFor();
+      return data;
+    };
+    await pin.fill("0420");
+    await minutes.fill("9");
+    assert.equal((await save("Save alerts")).alert_after_minutes, 9);
+    assert.equal(await pin.inputValue(), "0420");
+    await minutes.fill("10");
+    assert.equal((await save("Save settings")).menu_pin, "0420");
+    assert.equal(await minutes.inputValue(), "10");
+    assert.equal((await save("Save alerts")).alert_after_minutes, 10);
+  }));
+
+test("a missing schedule target and empty weekday selection are announced", { timeout: 30_000 },
+  () => dashboard(async ({ page, post, button }) => {
+    const playlist = await post("playlists", { name: "Loop" });
+    await post("schedules", {
+      name: "Morning", playlist_id: playlist.id, priority: 10, all_devices: true, enabled: true,
+      rule: { kind: "weekly", days: [1], start_time: "09:00", end_time: "11:00" },
+    });
+    await page.getByRole("link", { name: "Schedules" }).click();
+    await page.getByRole("button", { name: /Morning/ }).click();
+    await page.getByRole("radio", { name: "Only these displays" }).check();
+    await button("Save schedule").click();
+    await page.getByText("Choose at least one display or group.").waitFor();
+    assert.equal(await page.getByRole("alert").filter({ hasText: "Choose at least one display or group." }).count(), 1);
+    await page.getByRole("radio", { name: "All displays, including new ones" }).check();
+    await page.locator(".weekdays input:checked").uncheck();
+    await button("Save schedule").click();
+    await page.getByRole("alert").filter({ hasText: "Select at least one weekday." }).waitFor();
+    assert.equal(await page.getByRole("dialog").getByRole("alert").count(), 1);
+    await page.locator(".weekdays input").first().check();
+    await page.getByLabel("First day (optional)").fill("2026-03-31");
+    await page.getByLabel("Last day (optional)").fill("2026-03-29");
+    await button("Save schedule").click();
+    await page.getByRole("alert").filter({ hasText: "Choose a last day on or after the first day." }).waitFor();
+    assert.equal(await page.getByRole("dialog").getByRole("alert").count(), 1);
+    await checkControls(page, "invalid schedule");
+  }));
+
+test("a display removed during a group edit produces an accessible error", { timeout: 30_000 },
+  () => dashboard(async ({ page, base, post, field, button }) => {
+    const { code } = await post("device/pairing", { model: "TV" });
+    const device = await post("devices/pair", { name: "North", code });
+    await page.getByRole("link", { name: "Displays", exact: true }).click();
+    await button("Groups").click();
+    await page.getByRole("dialog", { name: "New group" }).waitFor();
+    await field("Name").fill("Entrances");
+    await page.getByRole("checkbox", { name: "North" }).check();
+    const removed = await page.request.delete(base + "/api/devices/" + device.id, { headers: { "x-signox-request": "1" } });
+    assert.ok(removed.ok());
+    await button("Save group").click();
+    await page.getByText("One of the displays no longer exists.").waitFor();
+    assert.equal(await page.getByRole("alert").filter({ hasText: /no longer exists/i }).count(), 1);
+    await checkControls(page, "invalid group");
+  }));

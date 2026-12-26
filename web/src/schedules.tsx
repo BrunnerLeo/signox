@@ -188,7 +188,7 @@ function ScheduleDialog({ schedule, playlists, devices, groups, onClose, onSaved
             </select>
           )}
         </Field>
-        <RuleFields rule={input.rule} onChange={(rule) => set({ rule })} errorFor={form.errorFor} />
+        {ruleFields({ rule: input.rule, onChange: (rule) => set({ rule }), errorFor: form.errorFor })}
         <fieldset>
           <legend>Displays</legend>
           <label class="check">
@@ -239,7 +239,7 @@ function ScheduleDialog({ schedule, playlists, devices, groups, onClose, onSaved
               ))}
             </div>
           )}
-          {form.errorFor("device_ids") && <p class="note bad">{form.errorFor("device_ids")}</p>}
+          {form.errorFor("device_ids") && <p class="note bad" role="alert">{form.errorFor("device_ids")}</p>}
         </fieldset>
         <Field label="Priority" hint="0 to 100. The higher number wins when schedules overlap." error={form.errorFor("priority")}>
           {(p) => (
@@ -273,7 +273,9 @@ function ScheduleDialog({ schedule, playlists, devices, groups, onClose, onSaved
 
 type RuleProps = { rule: Rule; onChange: (rule: Rule) => void; errorFor: (...names: string[]) => string | null };
 
-function RuleFields({ rule, onChange, errorFor }: RuleProps) {
+// Register visible rule errors before formError() decides whether to add
+// a form-level alert. A nested component would run too late and announce twice.
+function ruleFields({ rule, onChange, errorFor }: RuleProps) {
   const repeat = (
     <Field label="Repeats">
       {(p) => (
@@ -336,7 +338,7 @@ function RuleFields({ rule, onChange, errorFor }: RuleProps) {
             </label>
           ))}
         </div>
-        {errorFor("days") && <p class="note bad">{errorFor("days")}</p>}
+        {errorFor("days") && <p class="note bad" role="alert">{errorFor("days")}</p>}
       </fieldset>
       <div class="pair">
         <Field label="From" error={errorFor("start_time")}>

@@ -156,13 +156,16 @@ impl Rule {
         match self {
             Rule::Once { start, end } => {
                 let Some(start) = parse_date_time(start) else {
-                    return err("start", "must be a date and time like 2026-01-31T18:00");
+                    return err(
+                        "start",
+                        "Enter a start date and time like 2026-01-31T18:00.",
+                    );
                 };
                 let Some(end) = parse_date_time(end) else {
-                    return err("end", "must be a date and time like 2026-01-31T18:00");
+                    return err("end", "Enter an end date and time like 2026-01-31T18:00.");
                 };
                 if end <= start {
-                    return err("end", "must be after the start");
+                    return err("end", "Choose an end time after the start.");
                 }
                 Ok(Parsed::Once { start, end })
             }
@@ -174,26 +177,26 @@ impl Rule {
                 valid_until,
             } => {
                 if days.is_empty() {
-                    return err("days", "select at least one weekday");
+                    return err("days", "Select at least one weekday.");
                 }
                 let mut day_mask = 0u8;
                 for day in days {
                     if !(1..=7).contains(day) {
-                        return err("days", "weekdays must be between 1 (Monday) and 7 (Sunday)");
+                        return err("days", "Use weekdays from 1 (Monday) to 7 (Sunday).");
                     }
                     day_mask |= 1 << (day - 1);
                 }
                 let Some(start) = parse_time(start_time) else {
-                    return err("start_time", "must be a time like 09:00");
+                    return err("start_time", "Enter a start time like 09:00.");
                 };
                 let Some(end) = parse_time(end_time) else {
-                    return err("end_time", "must be a time like 17:30");
+                    return err("end_time", "Enter an end time like 17:30.");
                 };
                 let date = |value: &Option<String>, field| match value {
                     None => Ok(None),
                     Some(text) => match parse_date(text) {
                         Some(date) => Ok(Some(date)),
-                        None => err(field, "must be a date like 2026-01-31"),
+                        None => err(field, "Enter a date like 2026-01-31."),
                     },
                 };
                 let from = date(valid_from, "valid_from")?;
@@ -201,7 +204,10 @@ impl Rule {
                 if let (Some(from), Some(until)) = (from, until)
                     && until < from
                 {
-                    return err("valid_until", "must not be before the first day");
+                    return err(
+                        "valid_until",
+                        "Choose a last day on or after the first day.",
+                    );
                 }
                 Ok(Parsed::Weekly {
                     day_mask,

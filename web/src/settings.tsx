@@ -18,8 +18,18 @@ export function SettingsPage({ username }: { username: string }) {
       <Await of={loaded}>
         {({ settings, playlists, overview: o }) => (
           <div class="settings">
-            <Defaults key={JSON.stringify(settings)} settings={settings} playlists={playlists} onSaved={loaded.reload} />
-            <Alerts key={`alerts ${JSON.stringify(settings)}`} settings={settings} onSaved={loaded.reload} />
+            {/* Reset only the changed form. Its sibling keeps its draft and receives the new revision. */}
+            <Defaults
+              key={JSON.stringify([settings.timezone, settings.default_playlist_id, settings.menu_pin])}
+              settings={settings}
+              playlists={playlists}
+              onSaved={loaded.reload}
+            />
+            <Alerts
+              key={JSON.stringify([settings.alert_webhook_url, settings.alert_after_minutes])}
+              settings={settings}
+              onSaved={loaded.reload}
+            />
             <Updates />
             <Password />
             <Accounts />

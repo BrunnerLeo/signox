@@ -14,25 +14,32 @@ export interface Loaded<T> {
 export function useLoad<T>(load: () => Promise<T>, deps: unknown[] = [], every?: number): Loaded<T> {
   const [state, setState] = useState<{ data: T | null; error: string | null }>({ data: null, error: null });
   const latest = useRef(0);
+  const pending = useRef(false);
   const reload = useCallback(async () => {
     const request = ++latest.current;
+    pending.current = true;
     try {
       const data = await load();
       if (request === latest.current) setState({ data, error: null });
     } catch (e) {
       if (request === latest.current) setState((s) => ({ ...s, error: (e as Error).message }));
+    } finally {
+      if (request === latest.current) pending.current = false;
     }
   }, deps);
   useEffect(() => {
     void reload();
     const stop = () => void latest.current++;
     if (!every) return stop;
-    const timer = setInterval(() => document.visibilityState === "visible" && void reload(), every);
+    // A manual refresh may supersede a slow request. A timer must let it finish.
+    const timer = setInterval(() => {
+      if (!pending.current && document.visibilityState === "visible") void reload();
+    }, every);
     return () => {
       clearInterval(timer);
       stop();
     };
-  }, [reload]);
+  }, [reload, every]);
   return { ...state, reload };
 }
 
@@ -153,7 +160,7 @@ export function Field({ label, hint, error, children }: FieldProps) {
       <label for={id}>{label}</label>
       {children({ id, "aria-describedby": note ? `${id}-note` : undefined, "aria-invalid": error ? true : undefined })}
       {note && (
-        <p id={`${id}-note`} class={error ? "note bad" : "note"}>
+        <p id={`${id}-note`} class={error ? "note bad" : "note"} role={error ? "alert" : undefined}>
           {note}
         </p>
       )}

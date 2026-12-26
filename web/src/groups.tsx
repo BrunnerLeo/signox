@@ -99,7 +99,7 @@ function GroupForm({ group, devices, onClose, onSaved }: FormProps) {
               </label>
             ))}
           </div>
-          {form.errorFor("device_ids") && <p class="note bad">{form.errorFor("device_ids")}</p>}
+          {form.errorFor("device_ids") && <p class="note bad" role="alert">{form.errorFor("device_ids")}</p>}
         </fieldset>
         {form.formError()}
         <footer>

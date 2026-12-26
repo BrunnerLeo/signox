@@ -119,7 +119,7 @@ impl ScheduleInput {
         }
         self.rule
             .validate()
-            .map_err(|e| ApiError::invalid(e.field, format!("This value {}.", e.message)))?;
+            .map_err(|e| ApiError::invalid(e.field, e.message))?;
         playlists::require(tx, "playlist_id", self.playlist_id)?;
         if !self.all_devices && self.device_ids.is_empty() && self.group_ids.is_empty() {
             return Err(ApiError::invalid(

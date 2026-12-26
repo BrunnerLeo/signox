@@ -92,12 +92,15 @@ function AccountDialog({ removing, onClose, onChanged }: {
 function History({ onClose }: { onClose: () => void }) {
   const [pages, setPages] = useState<number[]>([]);
   const before = pages.at(-1);
-  const history = useLoad(() => api.activity(before), [before]);
+  const history = useLoad(async () => ({ before, items: await api.activity(before) }), [before]);
+  // Only the matching page may supply a cursor. While loading, show the
+  // loading state (or a retry button) instead of the previous navigation.
+  const current = history.data?.before === before ? history.data : null;
   return (
     <Dialog title="Recent activity" onClose={onClose}>
       <p class="quiet">The CMS keeps the latest 500 sign-ins, sign-outs and dashboard changes. Times use this browser’s time zone.</p>
-      <Await of={history}>
-        {(items) => (
+      <Await of={{ ...history, data: current }}>
+        {({ items }) => (
           <>
             <div class="history-nav">
               {pages.length > 0
