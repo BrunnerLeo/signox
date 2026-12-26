@@ -12,8 +12,8 @@ that, Signox needs no connection to the internet.
 ## CMS with Docker Compose
 
 ```sh
-cp .env.example .env          # optional, see below
-mkdir -p backups && sudo chown 10001 backups
+test -e .env || cp .env.example .env    # optional, see below
+test -d backups || sudo install -d -m 700 -o 10001 -g 10001 backups
 docker compose up -d --build
 docker compose ps             # "healthy" after a few seconds
 ```
@@ -25,28 +25,48 @@ dashboard, enter the code and choose a username and password:
 docker compose logs cms | grep "setup code"
 ```
 
-The database and media are in the volume `signox_data`, backups go to
-`./backups`. `docker compose down` keeps both; `down -v` deletes the volume.
+The database and media are in the volume `signox_data`. Backups go to
+`./backups`. If this directory already exists, check that UID 10001 can write
+to it. `docker compose down` keeps both. Adding `-v` deletes the volume.
+
+### First password from a file
+
+For unattended setup on Linux, put the initial password on one line in
+`secrets/admin-password` or use an existing password file. Keep the parent
+directory private. Docker Compose bind-mounts the file, so container user
+10001 must be able to read it. For example, on a host without user namespace
+remapping use owner 10001 and mode 0400. Before the first start, add these
+lines to `.env` and leave `SIGNOX_ADMIN_PASSWORD` unset.
+
+```dotenv
+COMPOSE_FILE=compose.yaml:compose.secret.yaml
+SIGNOX_ADMIN_PASSWORD_FILE=./secrets/admin-password
+```
+
+For built-in HTTPS add `:compose.tls.yaml` to `COMPOSE_FILE`. Use the same
+file list for subsequent Compose commands. After creating the administrator,
+remove the secret override and its setting and recreate the container with
+`docker compose up -d`. The stored password hash remains in the database.
 
 ### Configuration
 
-Compose reads these from `.env`. The server itself reads the variables without
-Docker as well.
+The Compose files pass the documented host settings to the server. With a
+native installation, set the server variables directly in its environment.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `SIGNOX_BIND`, `SIGNOX_PORT` | `0.0.0.0`, `8080` | Address and port on the host (Compose only) |
 | `SIGNOX_ADMIN_USERNAME` | `admin` | Name for the first administrator |
 | `SIGNOX_ADMIN_PASSWORD` | – | Creates the administrator on the first start; ignored later |
-| `SIGNOX_ADMIN_PASSWORD_FILE` | – | The same from a file, e.g. a Docker secret |
+| `SIGNOX_ADMIN_PASSWORD_FILE` | – | First password file, requires `compose.secret.yaml` with Compose |
 | `SIGNOX_SECURE_COOKIES` | on with TLS | Must be `true` when browsers use HTTPS |
 | `SIGNOX_TRUST_PROXY` | `false` | Take client addresses from `X-Forwarded-For` |
 | `SIGNOX_MAX_UPLOAD_MB` | `4096` | Largest file |
 | `SIGNOX_MIN_FREE_MB` | `512` | Uploads stop when less disk space would remain |
 | `SIGNOX_TLS_CERT`, `SIGNOX_TLS_KEY` | – | PEM files; both turn HTTPS on |
-| `SIGNOX_LISTEN` | `0.0.0.0:8080` | Address inside the container |
-| `SIGNOX_DATA_DIR`, `SIGNOX_WEB_DIR` | `data`, `web/dist` | Directories |
-| `SIGNOX_HEALTH_PORT` | `8081` | Loopback port for the health check with HTTPS |
+| `SIGNOX_LISTEN` | `0.0.0.0:8080` | Native listen address. Compose publishes the internal port 8080. |
+| `SIGNOX_DATA_DIR`, `SIGNOX_WEB_DIR` | `data`, `web/dist` | Native directories. The images use `/data` and `/web`. |
+| `SIGNOX_HEALTH_PORT` | `8081` | Server loopback port for the HTTPS health check |
 | `SIGNOX_FFMPEG` | found in `PATH` | Path of ffmpeg for [converting videos](#video-conversion); `off` turns it off |
 | `SIGNOX_LOG` | `info` | `error`, `warn`, `info` or `debug` |
 
@@ -179,8 +199,12 @@ affecting other administrators or paired players.
 
 ## Forgotten password
 
+Run this in Bash to keep the new password out of the command history.
+
 ```sh
-docker compose exec -T cms /signox-server set-password admin <<< 'the new password'
+read -rs -p "New password: " password && printf '\n'
+printf '%s\n' "$password" | docker compose exec -T cms /signox-server set-password admin
+unset password
 ```
 
 ## Without Docker

@@ -23,7 +23,10 @@ step() { printf '%-46s' "$1"; }
 ok() { echo ok; }
 fail() { echo "FAILED: $1"; [ -f "$work/log" ] && tail -20 "$work/log"; exit 1; }
 
-compose() { SIGNOX_ADMIN_PASSWORD=$password SIGNOX_BIND=127.0.0.1 SIGNOX_PORT=$port SIGNOX_BACKUP_DIR=archives \
+compose() {
+    if [ "$mode" = docker-ffmpeg ]; then set -- -f compose.secret.yaml "$@"; fi
+    SIGNOX_ADMIN_PASSWORD=$env_password SIGNOX_ADMIN_PASSWORD_FILE="$work/admin-password" \
+    SIGNOX_BIND=127.0.0.1 SIGNOX_PORT=$port SIGNOX_BACKUP_DIR=archives \
     SIGNOX_ADMIN_USERNAME=admin SIGNOX_SECURE_COOKIES=false SIGNOX_MEMORY=$memory \
     docker compose --env-file "$work/empty.env" -p "$project" -f compose.yaml -f "$work/test.yaml" "$@"; }
 binary() { SIGNOX_LISTEN=127.0.0.1:$port SIGNOX_DATA_DIR=$data SIGNOX_WEB_DIR=$root/web/dist \
@@ -35,7 +38,15 @@ if [ "$mode" != native ]; then
     project=signox-smoke-$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')
     memory=256m
     target=minimal
-    if [ "$mode" = docker-ffmpeg ]; then target=with-ffmpeg; memory=1g; fi
+    env_password=$password
+    if [ "$mode" = docker-ffmpeg ]; then
+        target=with-ffmpeg
+        memory=1g
+        env_password=
+        # Docker mounts this file directly. Its parent is private to the test.
+        printf '%s\n' "$password" >"$work/admin-password"
+        chmod 444 "$work/admin-password"
+    fi
     : >"$work/empty.env"
     cat >"$work/test.yaml" <<EOF
 services:
@@ -89,6 +100,9 @@ step "management needs a login"
 [ "$(curl -s -o /dev/null -w '%{http_code}' "$base/api/media")" = 401 ] || fail "not protected"; ok
 step "login"; json POST /api/session "{\"username\":\"admin\",\"password\":\"$password\"}" >/dev/null || fail login; ok
 if [ "$mode" = docker-ffmpeg ]; then
+    step "load first password from a mounted secret"
+    compose exec -T cms sh -ec 'test -z "$SIGNOX_ADMIN_PASSWORD" && test -s "$SIGNOX_ADMIN_PASSWORD_FILE"' || fail "password file"
+    ok
     step "convert a portrait AVI without enlarging"
     compose exec -T cms ffmpeg -nostdin -loglevel error -f lavfi -i color=blue:size=180x320:duration=1 \
         -c:v mpeg4 -f avi pipe:1 >"$work/small.avi" || fail "create AVI"
