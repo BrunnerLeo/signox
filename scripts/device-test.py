@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests the player on an Android device or emulator against a real CMS.
 
-    python3 scripts/device-test.py [serial] [--apk path] [--no-reboot] [--shots folder]
+    python3 scripts/device-test.py [serial] [--apk path] [--upgrade-from older.apk] [--no-reboot] [--shots folder]
         [--video file ... --minutes 5]
 
 Checks what is really on the screen. WARNING: removes an installed Signox
@@ -16,6 +16,8 @@ args = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.Raw
 args.add_argument("serial", nargs="?")
 args.add_argument("--apk", default=f"{ROOT}/android/app/build/outputs/apk/release/app-release.apk")
 args.add_argument("--no-reboot", action="store_true")
+args.add_argument("--offline-schedule", action="store_true", help="also cross a real schedule boundary offline")
+args.add_argument("--upgrade-from", help="pair on this older APK, then upgrade to --apk before playback tests")
 args.add_argument("--update-apk", help="a newer build with the same signature; the display must install it from the CMS")
 args.add_argument("--shots", help="folder for screenshots")
 args.add_argument("--video", action="append", help="also measure with this file; can be repeated")
@@ -182,13 +184,13 @@ def measure(minutes):
     check("the same process played all the time", sh(f"pidof {APP}") == pid)
 
 
-def update(cms):
+def update(cms, apk):
     """The CMS offers a newer build and the display installs it by itself."""
     version = lambda: re.search(r"versionCode=(\d+)", sh(f"dumpsys package {APP}")).group(1)
     before = version()
     # On a real display a person allows this on the screen, once.
     sh(f"appops set {APP} REQUEST_INSTALL_PACKAGES allow")
-    cms.call("PUT", "/api/player-app?name=update.apk", open(args.update_apk, "rb").read())
+    cms.call("PUT", "/api/player-app?name=update.apk", open(apk, "rb").read())
     asked = []
 
     def installed():
@@ -220,7 +222,7 @@ def update(cms):
 def test(cms):
     print("Device:", sh("getprop ro.product.model"), "with Android", sh("getprop ro.build.version.release"))
     adb("uninstall", APP, check=False)
-    adb("install", args.apk)
+    adb("install", args.upgrade_from or args.apk)
     # As described in the installation guide; without it, Android blocks the
     # start after booting and after a crash.
     sh(f"appops set {APP} SYSTEM_ALERT_WINDOW allow; appops write-settings")
@@ -247,6 +249,9 @@ def test(cms):
     loop = cms.playlist("Loop", red, blue)
     cms.call("PUT", "/api/settings", {"timezone": "UTC", "default_playlist_id": loop})
     until("a video is on the screen", lambda: Screen().colour() in ("red", "blue"))
+    if args.upgrade_from:
+        update(cms, args.apk)
+        until("the upgraded player keeps its playlist", lambda: Screen().colour() in ("red", "blue"), 90)
     shot("3-video")
     seen, black, count = colours(16)
     check("both videos repeat in order", len(seen) >= 5 and set(seen) == {"red", "blue"}, " ".join(seen))
@@ -306,17 +311,30 @@ def test(cms):
     sh("input keyevent DPAD_CENTER")
     until("the menu closes with the remote control", lambda: "info" not in texts())
 
-    pid = sh(f"pidof {APP}")
+    if args.offline_schedule:
+        # Schedules have minute precision. Leave time to receive the new rule.
+        now = time.time()
+        end = (int(now + 15) // 60 + 1) * 60
+        cms.call("POST", "/api/schedules", {
+            "name": "Offline", "playlist_id": special, "priority": 50, "enabled": True, "all_devices": True,
+            "rule": {"kind": "once", "start": local(now - 120), "end": local(end)}})
+        until("the scheduled video plays before disconnect", lambda: Screen().colour() == "green", 12)
     cms.stop()
+    if args.offline_schedule:
+        check("the schedule is still active offline", Screen().colour() == "green" and time.time() < end)
+        time.sleep(max(0, end - time.time() - 3))
+        check("scheduled playback lasts until the boundary", Screen().colour() == "green")
+        until("the default returns on time offline", lambda: Screen().colour() in ("red", "blue"), 12)
     seen, black, count = colours(12)
     check("playback continues without the CMS", set(seen) == {"red", "blue"} and not black, " ".join(seen))
     sh(f"am force-stop {APP}")
     start_app()
     until("the app plays offline after a restart", lambda: Screen().colour() in ("red", "blue"))
 
-    sh(f"am crash {APP}")
-    until("the app ends in a crash", lambda: sh(f"pidof {APP}") != pid or not running(), 10)
-    until("the app returns after a crash", lambda: running() and Screen().colour() in ("red", "blue"), 90)
+    pid = sh(f"pidof {APP}", check=True)
+    sh(f"am crash {APP}", check=True)
+    until("the app ends in a crash", lambda: sh(f"pidof {APP}") != pid, 10)
+    until("the app returns after a crash", lambda: running() and sh(f"pidof {APP}") != pid and Screen().colour() in ("red", "blue"), 90)
 
     if not args.no_reboot:
         boot = "cat /proc/sys/kernel/random/boot_id"
@@ -336,7 +354,7 @@ def test(cms):
     check("no other crash happened", all("shell-induced" in m for m in crashes()), f"{len(crashes())} reported")
 
     if args.update_apk:
-        update(cms)
+        update(cms, args.update_apk)
         until("the updated app plays", lambda: Screen().colour() == "green", 90)
 
     if args.video:
