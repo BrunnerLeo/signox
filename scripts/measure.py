@@ -2,13 +2,16 @@
 """Measures the CMS release binary: memory, CPU time and throughput.
 
 Starts its own server on a temporary directory. Needs only Python and ps.
-    python3 scripts/measure.py [MB to transfer, default 1024]
+    python3 scripts/measure.py [MiB to transfer, default 1024]
 """
+from concurrent.futures import ThreadPoolExecutor
 import http.client, json, os, socket, subprocess, sys, tempfile, threading, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MB = 1024 * 1024
 SIZE = int(sys.argv[1]) if len(sys.argv) > 1 else 1024
+if SIZE < 1:
+    sys.exit("Use a positive number of MiB.")
 DEVICES = 50
 PASSWORD = os.urandom(12).hex()
 
@@ -47,10 +50,10 @@ with socket.socket() as s:
     s.bind(("127.0.0.1", 0))
     port = s.getsockname()[1]
 temp = tempfile.TemporaryDirectory()
-env = dict(os.environ, SIGNOX_LISTEN=f"127.0.0.1:{port}", SIGNOX_DATA_DIR=temp.name, SIGNOX_ADMIN_PASSWORD=PASSWORD,
-           SIGNOX_WEB_DIR=f"{ROOT}/web/dist", SIGNOX_LOG="warn")
+env = dict(SIGNOX_LISTEN=f"127.0.0.1:{port}", SIGNOX_DATA_DIR=temp.name, SIGNOX_ADMIN_PASSWORD=PASSWORD,
+           SIGNOX_WEB_DIR=f"{ROOT}/web/dist", SIGNOX_LOG="warn", SIGNOX_FFMPEG="off")
 begun = time.time()
-server = subprocess.Popen([f"{ROOT}/target/release/signox-server"], env=env)
+server = subprocess.Popen([os.environ.get("SIGNOX_SERVER_BINARY", f"{ROOT}/target/release/signox-server")], env=env)
 cookie = ""
 
 
@@ -72,10 +75,12 @@ try:
             call("GET", "/healthz")
             break
         except OSError:
+            if server.poll() is not None or time.time() - begun > 15:
+                raise RuntimeError("The test server did not start.")
             time.sleep(0.005)
     print(f"start until healthy (with admin creation)  {time.time() - begun:7.2f} s")
     time.sleep(1)
-    print(f"memory after start                         {usage(server.pid)[0]:7.1f} MB")
+    print(f"memory after start                         {usage(server.pid)[0]:7.1f} MiB")
     r, _ = call("POST", "/api/session", {"username": "admin", "password": PASSWORD})
     cookie = r.headers["set-cookie"].split(";")[0]
 
@@ -90,7 +95,7 @@ try:
             f.write(i.to_bytes(8, "big") + block[8:])
     with Peak(server.pid) as p, open(big, "rb") as f:
         _, media = call("POST", "/api/media?name=big.mp4", f, {"content-length": str(os.path.getsize(big))})
-    print(f"upload of {SIZE} MB                          {SIZE / p.wall:7.0f} MB/s, {p.cpu:.2f} s CPU, peak {p.peak:.1f} MB")
+    print(f"upload of {SIZE} MiB                         {SIZE / p.wall:7.0f} MiB/s, {p.cpu:.2f} s CPU, peak {p.peak:.1f} MiB")
 
     _, playlist = call("POST", "/api/playlists", {"name": "P", "items": [{"media_id": media["id"]}]})
     call("PUT", "/api/settings", {"timezone": "UTC", "default_playlist_id": playlist["id"]})
@@ -104,43 +109,43 @@ try:
         c = http.client.HTTPConnection("127.0.0.1", port, timeout=60)
         c.request("GET", f"/api/device/media/{media['id']}", headers={"authorization": f"Bearer {token}"})
         r, n, buffer = c.getresponse(), 0, bytearray(MB)
-        while got := r.readinto(buffer):
-            n += got
-        assert n == media["size"]
+        with r:
+            while got := r.readinto(buffer):
+                n += got
+        if r.status != 200 or n != media["size"]:
+            raise RuntimeError(f"Bad download, HTTP {r.status} and {n} bytes")
 
     for count in (1, 5):
-        threads = [threading.Thread(target=download, args=(t,)) for t in tokens[:count]]
-        with Peak(server.pid) as p:
-            [t.start() for t in threads]
-            [t.join() for t in threads]
+        with ThreadPoolExecutor(count) as pool, Peak(server.pid) as p:
+            list(pool.map(download, tokens[:count]))
         total = SIZE * count
-        print(f"{count} parallel downloads of {SIZE} MB            {total / p.wall:7.0f} MB/s, {p.cpu:.2f} s CPU, peak {p.peak:.1f} MB")
+        print(f"{count} parallel downloads of {SIZE} MiB           {total / p.wall:7.0f} MiB/s, {p.cpu:.2f} s CPU, peak {p.peak:.1f} MiB")
 
     # Waiting players: connections are reused, as Android does.
-    r, _ = call("GET", "/api/device/manifest", headers={"authorization": f"Bearer {tokens[0]}"})
-    size, got = len(_ if isinstance(_, bytes) else json.dumps(_)), []
-
     def wait_for_change(token):
         c = http.client.HTTPConnection("127.0.0.1", port, timeout=60)
         r, _ = call("GET", "/api/device/manifest", headers={"authorization": f"Bearer {token}"}, connection=c)
         etag = r.headers["etag"]
-        ready.release()
+        ready.wait()
         r, _ = call("GET", "/api/device/manifest?wait=50", headers={"authorization": f"Bearer {token}", "if-none-match": etag}, connection=c)
-        got.append((r.status, time.time()))
+        if r.status != 200:
+            raise RuntimeError(f"Missed change, HTTP {r.status}")
+        return time.time()
 
-    ready = threading.Semaphore(0)
-    waiting = [threading.Thread(target=wait_for_change, args=(tokens[i % 5],)) for i in range(DEVICES)]
-    [t.start() for t in waiting]
-    [ready.acquire() for _ in waiting]
-    time.sleep(1)
-    rss, cpu = usage(server.pid)
-    time.sleep(15)
-    print(f"{DEVICES} waiting players for 15 s                {usage(server.pid)[1] - cpu:7.2f} s CPU, {rss:.1f} MB")
-    changed = time.time()
-    call("PUT", "/api/settings", {"timezone": "Europe/Berlin", "default_playlist_id": playlist["id"]})
-    [t.join() for t in waiting]
-    assert all(status == 200 for status, _ in got)
-    print(f"change reaches all {DEVICES} players after        {(max(t for _, t in got) - changed) * 1000:7.0f} ms")
+    ready = threading.Barrier(DEVICES + 1, timeout=15)
+    with ThreadPoolExecutor(DEVICES) as pool:
+        waiting = [pool.submit(wait_for_change, tokens[i % len(tokens)]) for i in range(DEVICES)]
+        ready.wait()
+        time.sleep(1)
+        rss, cpu = usage(server.pid)
+        time.sleep(15)
+        print(f"{DEVICES} open requests for 15 s                  {usage(server.pid)[1] - cpu:7.2f} s CPU, {rss:.1f} MiB")
+        changed = time.time()
+        call("PUT", "/api/settings", {"timezone": "Europe/Berlin", "default_playlist_id": playlist["id"]})
+        received = [job.result() for job in waiting]
+    if min(received) < changed:
+        raise RuntimeError("Manifest returned before the change")
+    print(f"change reaches all {DEVICES} connections after    {(max(received) - changed) * 1000:7.0f} ms")
 
     c = http.client.HTTPConnection("127.0.0.1", port)
     n, begun, cpu = 5000, time.time(), usage(server.pid)[1]
@@ -148,7 +153,7 @@ try:
         call("GET", "/api/devices", connection=c)
     wall = time.time() - begun
     print(f"display list, sequential                   {n / wall:7.0f} requests/s, {(usage(server.pid)[1] - cpu) / n * 1e6:.0f} µs CPU each")
-    print(f"memory at the end                          {usage(server.pid)[0]:7.1f} MB")
+    print(f"memory at the end                          {usage(server.pid)[0]:7.1f} MiB")
 finally:
     server.terminate()
     server.wait()
