@@ -1,0 +1,54 @@
+# Contributing
+
+Bug reports, ideas and pull requests are welcome. For larger changes, please
+open an issue first, so that nobody works in vain. Tests on real displays are
+especially valuable: name the model, the Android version and what worked.
+
+## Set up
+
+You need Rust (stable), Node.js 24, Python 3 and OpenSSL; for the player also
+JDK 17 or newer and the Android SDK with platform 36.
+
+```sh
+git clone <this repository> && cd <folder>
+(cd web && npm ci && npm run build)
+cargo run -p signox-server       # http://localhost:8080, the setup code is in the output
+scripts/check.sh                 # all tests that need no device
+```
+
+`check.sh` skips the player without `ANDROID_HOME`. Commands for single parts and
+the rules for the code are in [AGENTS.md](AGENTS.md); they apply to people and
+coding agents alike. [docs/architecture.md](docs/architecture.md) explains the
+structure and the reasons for it.
+
+With a device or emulator (**deletes the content of an installed Signox player
+and restarts the device**):
+
+```sh
+cargo build --release
+(cd android && ./gradlew :app:assembleRelease)   # needs a signing key, see docs/installation.md
+python3 scripts/device-test.py <serial>
+```
+
+## Pull requests
+
+- One topic per pull request, with commits in the style of
+  [Conventional Commits](https://www.conventionalcommits.org).
+- A bug fix comes with a test that fails without it.
+- After changing dependencies, run `python3 scripts/licenses.py`. Only licences
+  that are compatible with MIT are possible.
+- Your contribution is published under the [MIT license](LICENSE).
+
+Be kind and stay on the subject. Maintainers may remove insulting or
+discriminating contributions and exclude their authors.
+
+## Releases (maintainers)
+
+1. Raise the version in `Cargo.toml`, `web/package.json`, `compose.yaml` and
+   `android/app/build.gradle.kts`. There, `versionCode` must grow, too.
+2. Update `CHANGELOG.md` and run `scripts/check.sh`,
+   `scripts/smoke-test.sh docker` and `scripts/device-test.py`.
+3. Build the APK with the release key. **Always use the same key**: Android
+   refuses updates that are signed with another one. Never commit it.
+4. Tag the commit as `v<version>` and attach the APK with its SHA-256 to the
+   release.

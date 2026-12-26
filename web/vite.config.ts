@@ -10,7 +10,7 @@ const gzip: Plugin = {
   closeBundle() {
     const dist = join(import.meta.dirname, "dist");
     for (const file of readdirSync(dist, { recursive: true, encoding: "utf8" })) {
-      if (/\.(html|js|css|svg)$/.test(file)) {
+      if (/\.(html|js|css|svg|txt)$/.test(file)) {
         writeFileSync(join(dist, `${file}.gz`), gzipSync(readFileSync(join(dist, file)), { level: 9 }));
       }
     }

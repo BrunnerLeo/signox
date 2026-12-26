@@ -57,5 +57,4 @@
 
 ## Reporting
 
-Report vulnerabilities privately to the maintainers of the installation or
-repository you use, not in a public issue.
+See [SECURITY.md](../SECURITY.md).

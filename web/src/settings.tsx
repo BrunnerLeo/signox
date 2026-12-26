@@ -37,6 +37,11 @@ export function SettingsPage({ username }: { username: string }) {
                 <dt>Version</dt>
                 <dd>{o.version}</dd>
               </dl>
+              <p>
+                <a href="/licenses.txt" target="_blank" rel="noreferrer">
+                  Open-source licenses
+                </a>
+              </p>
             </section>
             <section>
               <h2>Session</h2>
