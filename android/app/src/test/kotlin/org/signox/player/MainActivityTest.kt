@@ -5,10 +5,13 @@ import android.app.ApplicationExitInfo
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.PixelFormat
+import android.view.SurfaceView
 import android.view.View
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.TextView
 import java.io.File
 import java.io.IOException
@@ -54,6 +57,16 @@ class MainActivityTest {
 
     private fun launch() {
         controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        idle()
+    }
+
+    private fun launchVideo() {
+        launch()
+        // Android supplies the output size before decoder initialization.
+        // Robolectric's holder needs the corresponding platform event.
+        val stage = activity.findViewById<FrameLayout>(R.id.stage)
+        val output = stage.getChildAt(0) as SurfaceView
+        shadowOf(output).fakeSurfaceHolder.emitSurfaceChanged(PixelFormat.RGBA_8888, 1280, 720)
         idle()
     }
 
@@ -237,7 +250,7 @@ class MainActivityTest {
         Thread(transfer).start()
         try {
             assertTrue(started.await(5, TimeUnit.SECONDS))
-            launch()
+            launchVideo()
             await("the next clip plays before the transfer finishes") {
                 visible(R.id.image) && app.agent.inUse.map { it.name } == listOf("poster.png")
             }
@@ -292,7 +305,7 @@ class MainActivityTest {
     fun `an unplayable video is skipped and the rest continues`() {
         // Robolectric has no video decoder, which is exactly this situation.
         store("red-2s.mp4", "poster.png")
-        launch()
+        launchVideo()
         await("the video is left out") { app.agent.inUse.map { it.name } == listOf("poster.png") }
         await("the image is on the screen") { visible(R.id.image) }
     }
@@ -300,7 +313,7 @@ class MainActivityTest {
     @Test
     fun `explains when nothing can be played`() {
         store("red-2s.mp4")
-        launch()
+        launchVideo()
         await("the message appears") { visible(R.id.message) }
         assertEquals("Lobby", text(R.id.title))
         assertTrue(text(R.id.text).isNotEmpty())
