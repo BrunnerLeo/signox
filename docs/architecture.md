@@ -148,6 +148,11 @@ local write even while offline. No further sync or status report needs the
 revoked token. A disconnected player cannot learn about a new revocation
 until it reaches the CMS.
 
+**Changing servers.** Saving a replacement connection must succeed before
+the player discards its old program and unsent events. A fresh connection
+has neither a token nor a pending offer. If the process ends after saving
+it, startup completes cleanup before the next pairing.
+
 **Playback.** ExoPlayer loops the clips of the current playlist and prepares the
 next one in advance. Videos go to a `SurfaceView`, so the display hardware can
 show decoded frames without copying; only a rotated picture needs a

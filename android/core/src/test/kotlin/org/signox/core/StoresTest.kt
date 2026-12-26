@@ -25,7 +25,9 @@ class StoresTest {
     @Test
     fun `the original CMS manifest still plays without optional update and menu fields`() {
         val data = File(System.getenv("SIGNOX_TESTDATA"), "device-v0.1.0.json").readText()
-        val manifest = Manifest.parse("original", JSONObject(data).getJSONObject("manifest").toString())
+        val manifest = Manifest.parse(
+            "original", JSONObject(data).getJSONObject("manifest").toString(), requireComplete = true,
+        )
         assertNull(manifest.app)
         assertNull(manifest.menuPin)
         assertEquals(1L, manifest.defaultPlaylist)

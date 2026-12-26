@@ -260,6 +260,46 @@ class LimitsTest : EndToEnd() {
     }
 
     @Test
+    fun `a failed server change preserves the current offline program and events`() {
+        val network = Network(cms.port).closing()
+        cms.default(cms.playlist("Loop", cms.upload(fixture("red-2s.mp4"))))
+        val player = player()
+        player.pairWith(cms, network.url)
+        await("content") { player.playing().isNotEmpty() }
+        val connection = player.state.connection
+        network.connected = false
+        player.agent.stop()
+        player.agent.event("playback", "preserve this event")
+        val blocked = File(playerDir, "state/connection.json.new")
+        assertTrue(blocked.mkdir())
+        assertThrows(java.io.IOException::class.java) { player.agent.connect(cms.url, null) }
+        assertTrue(blocked.delete())
+        assertEquals(connection, player.state.connection)
+        assertEquals(listOf("red-2s.mp4"), player.playing())
+        val restarted = player()
+        assertEquals(connection, restarted.state.connection)
+        assertEquals(listOf("red-2s.mp4"), restarted.playing())
+        assertTrue(restarted.state.events.any { it.getString("message") == "preserve this event" })
+    }
+
+    @Test
+    fun `a crash during a server change cannot expose the old program to a new pairing`() {
+        cms.default(cms.playlist("Loop", cms.upload(fixture("red-2s.mp4"))))
+        val player = player()
+        player.pairWith(cms)
+        await("content") { player.playing().isNotEmpty() }
+        player.agent.stop()
+        player.agent.event("playback", "from previous pairing")
+        // The new connection reached disk but process death interrupted cleanup.
+        player.state.connection = Connection("https://new.example.test")
+        val restarted = player()
+        assertNull(restarted.agent.active)
+        assertNull(restarted.state.active)
+        assertEquals(0L, restarted.store.usedBytes())
+        assertTrue(restarted.state.events.isEmpty())
+    }
+
+    @Test
     fun `a player upgrade keeps the paired playlist playable before the CMS is reachable`() {
         val network = Network(cms.port).closing()
         val names = listOf("red-2s.mp4", "blue-3s.mp4")

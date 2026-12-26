@@ -115,6 +115,15 @@ class Agent(
 
     private class StoppedException : RuntimeException()
 
+    init {
+        // A newly saved server has neither a token nor a pending offer.
+        // Finish a change interrupted before cleanup, before the screen,
+        // pairing loop or event reporter can use the previous server's data.
+        state.connection?.let {
+            if (it.token == null && it.pairing == null) forget()
+        }
+    }
+
     // ---- Control, callable from any thread --------------------------------
 
     @Synchronized
@@ -145,13 +154,17 @@ class Agent(
     /** Forgets the server and all content. */
     fun disconnect() = change(null)
 
+    @Synchronized
     private fun change(connection: Connection?) {
         val restart = running != null
         stop()
         try {
             synchronized(content) {
+                // Commit the new server before discarding anything. If the
+                // disk write fails, the previous offline program stays usable.
+                if (connection != null) state.connection = connection
                 forget()
-                state.connection = connection
+                if (connection == null) state.connection = null
             }
             listener.onContent()
         } finally {
