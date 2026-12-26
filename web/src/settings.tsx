@@ -113,9 +113,9 @@ function Password() {
             <input {...p} type="password" autocomplete="current-password" required value={current} onInput={(e) => setCurrent(e.currentTarget.value)} />
           )}
         </Field>
-        <Field label="New password" hint="At least 12 characters." error={form.errorFor("password")}>
+        <Field label="New password" error={form.errorFor("password")}>
           {(p) => (
-            <input {...p} type="password" autocomplete="new-password" minLength={12} required value={password} onInput={(e) => setPassword(e.currentTarget.value)} />
+            <input {...p} type="password" autocomplete="new-password" required value={password} onInput={(e) => setPassword(e.currentTarget.value)} />
           )}
         </Field>
         {form.formError()}

@@ -76,7 +76,7 @@ impl App {
 
 pub fn check_password_rules(password: &str) -> ApiResult<()> {
     match password.chars().count() {
-        0..12 => Err(ApiError::invalid("password", "Use at least 12 characters.")),
+        0 => Err(ApiError::invalid("password", "Enter a password.")),
         // Bounds the work for one request; Argon2 itself has no such limit.
         257.. => Err(ApiError::invalid("password", "Use at most 256 characters.")),
         _ => Ok(()),

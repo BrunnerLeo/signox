@@ -4,7 +4,7 @@
 
 | Area | Measure |
 | --- | --- |
-| Passwords | Argon2id (19 MiB, 2 passes), at least 12 characters; at most two calculations at a time; the same work for unknown usernames |
+| Passwords | Argon2id (19 MiB, 2 passes); at most two calculations at a time; the same work for unknown usernames |
 | First start | Needs the setup code from the log or a configured password, so nobody else can claim a new installation |
 | Sessions | 256-bit random tokens, stored as SHA-256; `HttpOnly`, `SameSite=Strict`, with HTTPS `Secure` and `__Host-`; end after 7 days without use or 30 days; a password change ends the others |
 | Cross-site requests | `SameSite=Strict` and a required header that other origins cannot send |
@@ -22,35 +22,38 @@
 
 ## Limitations
 
-1. **HTTP is allowed**, because many local networks have no certificates.
+1. **No minimum password length.** Only empty passwords are rejected. Rate
+   limits slow guessing down but do not protect a short or common password.
+   Use a long one if others can reach the dashboard.
+2. **HTTP is allowed**, because many local networks have no certificates.
    Then passwords, credentials and media cross the network readable. Use HTTPS
    outside a trusted network. The player accepts HTTP addresses too.
-2. **One role.** Every user is an administrator, and the dashboard manages only
+3. **One role.** Every user is an administrator, and the dashboard manages only
    one account. More can be created with `set-password`. There is no second
    factor and no audit log.
-3. **Rate limits are per address and in memory.** A distributed attack is slowed
+4. **Rate limits are per address and in memory.** A distributed attack is slowed
    only by the cost of Argon2. A restart resets the counters. Behind a proxy
    without `SIGNOX_TRUST_PROXY=true`, all users share one limit.
-4. **`SIGNOX_TRUST_PROXY=true` without a proxy** lets clients forge their
+5. **`SIGNOX_TRUST_PROXY=true` without a proxy** lets clients forge their
    address and avoid the limits.
-5. **Media are not encrypted** on the server, in backups or on the player. On
+6. **Media are not encrypted** on the server, in backups or on the player. On
    the player they are in the private storage of the app; a rooted device or
    physical access defeats that. The same holds for its credential, which opens
    only its own content and can be revoked.
-6. **The player's menu has no PIN.** Whoever has the remote control or can touch
+7. **The player's menu has no PIN.** Whoever has the remote control or can touch
    the screen can change the server. Use Android's screen pinning or a device
    policy for public places.
-7. **Media decoders are an attack surface** of Android. The CMS checks the
+8. **Media decoders are an attack surface** of Android. The CMS checks the
    structure of files, not every stream. Upload only files from trusted sources
    and keep devices updated.
-8. **Schedules follow the clock of the display.** Whoever controls it, e.g.
+9. **Schedules follow the clock of the display.** Whoever controls it, e.g.
    through manipulated network time, controls which schedule applies.
-9. **User-installed certificate authorities are trusted** by the player, to
+10. **User-installed certificate authorities are trusted** by the player, to
    support private authorities.
-10. **Pairing codes** have 30 bits and live for ten minutes. Only a signed-in
+11. **Pairing codes** have 30 bits and live for ten minutes. Only a signed-in
     administrator can use one. Compare the device model after pairing, as
     someone in the network could also have requested a code.
-11. **No external audit** and no systematic fuzzing took place.
+12. **No external audit** and no systematic fuzzing took place.
 
 ## Reporting
 

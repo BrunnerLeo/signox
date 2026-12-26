@@ -36,7 +36,7 @@ function Credentials({ first, onSignedIn }: { first: boolean; onSignedIn: (user:
           <input {...p} value={username} onInput={(e) => setUsername(e.currentTarget.value)} autocomplete="username" required />
         )}
       </Field>
-      <Field label="Password" hint={first ? "At least 12 characters." : undefined} error={form.errorFor("password")}>
+      <Field label="Password" error={form.errorFor("password")}>
         {(p) => (
           <input
             {...p}
@@ -44,7 +44,6 @@ function Credentials({ first, onSignedIn }: { first: boolean; onSignedIn: (user:
             value={password}
             onInput={(e) => setPassword(e.currentTarget.value)}
             autocomplete={first ? "new-password" : "current-password"}
-            minLength={first ? 12 : undefined}
             required
           />
         )}

@@ -239,7 +239,7 @@ async fn setup_needs_the_code_and_works_once() {
         "setup_code"
     );
     input["setup_code"] = code.into();
-    input["password"] = "short".into();
+    input["password"] = "".into();
     assert_eq!(
         cms.call("POST", "/api/setup", input.clone())
             .await
@@ -351,7 +351,8 @@ async fn changing_the_password_ends_other_sessions() {
         cms.call("PUT", path, input).await.error(422, "invalid")["field"],
         "current_password"
     );
-    let input = json!({"current_password": PASSWORD, "password": "another long password"});
+    // Any length is allowed; the choice is up to the administrator.
+    let input = json!({"current_password": PASSWORD, "password": "x"});
     cms.call("PUT", path, input).await.expect(204);
     cms.get("/api/session").await.expect(200);
     cms.cookie = other;
