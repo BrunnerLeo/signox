@@ -26,6 +26,7 @@ import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.EditText
 import android.widget.TextView
@@ -288,6 +289,8 @@ class MainActivity : Activity() {
     }
 
     private fun connect(server: String, pin: String?) {
+        // On TVs it would stay open and cover the pairing code and the content.
+        getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(address.windowToken, 0)
         connect.isEnabled = false
         connect.setText(R.string.connecting)
         thread {

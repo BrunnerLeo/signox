@@ -4,6 +4,7 @@ import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.view.View
+import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.EditText
 import android.widget.TextView
@@ -95,7 +96,10 @@ class MainActivityTest {
         view(R.id.connect).performClick()
         assertEquals(activity.getString(R.string.address_invalid), activity.findViewById<EditText>(R.id.address).error.toString())
         activity.findViewById<EditText>(R.id.address).setText("127.0.0.1:9")
+        val keyboard = activity.getSystemService(InputMethodManager::class.java)
+        keyboard.showSoftInput(view(R.id.address), 0)
         view(R.id.connect).performClick()
+        assertFalse("the keyboard would cover the pairing code", shadowOf(keyboard).isSoftInputVisible)
         await("the failed connection is shown") {
             "http://127.0.0.1:9" in (activity.findViewById<EditText>(R.id.address).error?.toString() ?: "")
         }
