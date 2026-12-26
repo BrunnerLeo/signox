@@ -8,15 +8,20 @@ It uses the same database schema as 0.2.0 and accepts existing paired players.
 - The player retains its pairing code through a failed poll. A crash while
   playing a file temporarily skips that file, so the remaining clips can run.
   A storage read error pauses synchronization and preserves local media.
-  A slow download no longer delays recovery from a failed clip. Screen
+  Slow downloads and checksums run independently of recovery from failed
+  clips. A failed connection write resumes the previous connection. Screen
   readers announce connection changes and pairing codes.
 - The display overview uses a single request for schedule previews. Changing
   an enabled switch preserves other operators' edits to a schedule.
   The dashboard warns about conflicting changes to schedules, groups,
   playlists, displays and settings. It checks file sizes before decoding or
-  uploading media and announces failed uploads.
+  uploading media and announces failed uploads. Slow requests can finish
+  before the next refresh. Saving alerts preserves edits to display defaults
+  and vice versa. The schedule editor announces each validation error once.
 - A busy calendar processes each boundary in order without rechecking every
   schedule at each change. The player avoids building lists of time windows.
+  When a spring clock change skips an entire weekly slot, the CMS and
+  offline player now identify the next valid week.
 - The server checks video structure with bounded parsing and can repair
   damaged stored media when the same original is uploaded again. Browser
   previews require a valid session before reuse. Clear old browser caches on
@@ -46,8 +51,8 @@ It uses the same database schema as 0.2.0 and accepts existing paired players.
 | --- | --- |
 | Package | `org.signox.player` |
 | Version | 0.2.1, version code **4** |
-| Size | 617,795 bytes |
-| APK SHA-256 | `2a5dfc3edec7ee8f48b9205e7ed14b61ba7de97397a8ff15a3e6af27c6be2c8b` |
+| Size | 618,647 bytes |
+| APK SHA-256 | `c80b442cb3826cb35171c17bdec379618755699f2f900b17426fecebcddb7544` |
 | Signing certificate SHA-256 | `f44674dafd789f1ba0b9d47878821cd142ce6f306cc93979a375cb5ed2a302d2` |
 
 Android determines whether the app can start automatically after a crash,

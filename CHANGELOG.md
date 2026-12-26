@@ -11,6 +11,8 @@ stays compatible with players that are already installed.
   limit backup rotation to verified snapshots.
 - Batch the wall's schedule previews, preserve concurrent schedule edits,
   and keep actionable dashboard errors visible.
+- Find the next weekly slot when a clock change removes an entire window.
+  Keep settings drafts while another form saves and let slow polls finish.
 - Recheck browser access to cached media and reject damaged file metadata.
   Prevent stale edits to playlists, groups, displays and settings.
 - Verify compatibility with original players, migrations and schedule
