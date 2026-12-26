@@ -527,6 +527,7 @@ async fn every_management_endpoint_needs_a_session() {
         ("PUT", "/api/groups/1"),
         ("DELETE", "/api/groups/1"),
         ("GET", "/api/devices"),
+        ("GET", "/api/devices/timelines"),
         ("POST", "/api/devices/pair"),
         ("GET", "/api/devices/1"),
         ("PUT", "/api/devices/1"),
@@ -937,6 +938,44 @@ async fn timeline_shows_overlaps_by_priority_in_the_display_timezone() {
         plan,
         [(0, base), (9, low), (12, high), (13, low), (17, base)]
     );
+    let (other, _) = cms.pair("Other").await;
+    let wall = cms
+        .get(&format!("/api/devices/timelines?from={from}&hours=24"))
+        .await
+        .expect(200)
+        .json();
+    assert_eq!(wall[device.to_string()], t);
+    assert_eq!(wall[other.to_string()]["timezone"], "UTC");
+    cms.get("/api/devices/timelines?hours=745")
+        .await
+        .expect(422);
+    cms.get("/api/devices/999999/timeline").await.expect(404);
+}
+
+#[tokio::test]
+async fn many_schedules_are_resolved_once_for_equivalent_displays() {
+    let cms = Cms::new().await;
+    let media = cms.media("poster.png").await;
+    let playlist = cms.playlist("Shared", &[media]).await;
+    let (a, _) = cms.pair("First").await;
+    let (b, _) = cms.pair("Second").await;
+    let rule = weekly(playlist)["rule"].to_string();
+    cms.app.db.call(move |conn| {
+        conn.execute(
+            "WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<500)
+            INSERT INTO schedules (name, playlist_id, priority, enabled, all_devices, rule, created_at)
+            SELECT 'Scheduled ' || x, ?1, 50, 1, 1, ?2, 0 FROM n",
+            rusqlite::params![playlist, rule],
+        )?;
+        Ok(())
+    }).await.unwrap();
+    let wall = cms
+        .get("/api/devices/timelines?hours=24")
+        .await
+        .expect(200)
+        .json();
+    assert_eq!(wall[a.to_string()], wall[b.to_string()]);
+    assert_eq!(wall[a.to_string()]["segments"][0]["schedule_id"], 500);
 }
 
 // ---- Players -----------------------------------------------------------------
@@ -1226,6 +1265,10 @@ async fn status_reports_feed_monitoring() {
         (&json!(true), &json!(true))
     );
     assert_eq!(shown["status"]["playback"], "playing");
+    assert_eq!(
+        shown["preview"],
+        json!({"id": media, "kind":"video", "has_thumbnail":false})
+    );
     assert!(shown["clock_skew_ms"].as_i64().unwrap() < -1_000_000);
     let events = cms.get(&format!("/api/devices/{id}/events")).await.json();
     assert_eq!(events[0]["message"].as_str().unwrap().len(), 500);

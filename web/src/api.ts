@@ -110,6 +110,7 @@ export interface Device extends DeviceSettings {
   last_seen_at: number | null;
   clock_skew_ms: number | null;
   status: DeviceStatus | null;
+  preview: Pick<Media, "id" | "kind" | "has_thumbnail"> | null;
   in_sync: boolean;
   expected_playlist_id: number | null;
   expected_schedule_id: number | null;
@@ -277,6 +278,7 @@ export const api = {
   revokeDevice: (id: number) => call<void>("DELETE", `/devices/${id}/credential`),
   deviceEvents: (id: number) => call<DeviceEvent[]>("GET", `/devices/${id}/events`),
   timeline: (id: number, hours: number) => call<Timeline>("GET", `/devices/${id}/timeline?hours=${hours}`),
+  timelines: () => call<Record<number, Timeline>>("GET", "/devices/timelines?hours=24"),
 };
 
 export const contentUrl = (id: number) => `/api/media/${id}/content`;

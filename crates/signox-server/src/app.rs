@@ -267,6 +267,7 @@ pub fn router(app: Ctx) -> Router {
             put(groups::update).delete(groups::remove),
         )
         .route("/api/devices", get(devices::list))
+        .route("/api/devices/timelines", get(devices::timelines))
         .route("/api/devices/pair", post(devices::pair))
         .route(
             "/api/devices/{id}",

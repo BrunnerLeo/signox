@@ -116,10 +116,13 @@ the window ends on the next day; equal times mean 24 hours. Priority is 0 to
 | `DELETE /api/devices/{id}` | Deletes the display |
 | `GET /api/devices/{id}/events` | The last 100 messages from the player |
 | `GET /api/devices/{id}/timeline?from=&hours=` | Planned content, up to 31 days and 200 segments |
+| `GET /api/devices/timelines?from=&hours=` | All timelines keyed by display ID with one shared start time and the same limits |
 
 A display has, besides its settings: `online`, `last_seen_at`, `in_sync` (the
 current content is active on it), `expected_playlist_id`,
 `expected_schedule_id`, `clock_skew_ms` and `status`, its last report.
+The nullable `preview` holds the reported file's `id`, `kind` and
+`has_thumbnail` so monitoring needs no media library download.
 
 ### Groups
 

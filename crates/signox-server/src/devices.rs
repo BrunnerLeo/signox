@@ -1,5 +1,7 @@
 //! Management of displays by the administrator.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use axum::{
     Json,
     extract::{Query, State},
@@ -23,6 +25,13 @@ use crate::{
 pub(crate) const ONLINE_MS: i64 = 100_000;
 
 #[derive(Serialize)]
+struct Preview {
+    id: i64,
+    kind: String,
+    has_thumbnail: bool,
+}
+
+#[derive(Serialize)]
 pub struct Device {
     id: i64,
     name: String,
@@ -39,6 +48,8 @@ pub struct Device {
     clock_skew_ms: Option<i64>,
     /// The last report from the display.
     status: Option<Status>,
+    /// Just enough to draw this screen without polling the full library.
+    preview: Option<Preview>,
     /// The display has downloaded and activated the current content.
     in_sync: bool,
     /// What the display should be showing right now.
@@ -66,6 +77,7 @@ fn from_row(r: &Row) -> rusqlite::Result<Device> {
             .get::<_, Option<String>>(10)?
             .and_then(|json| serde_json::from_str(&json).ok()),
         online: false,
+        preview: None,
         in_sync: false,
         expected_playlist_id: None,
         expected_schedule_id: None,
@@ -77,6 +89,18 @@ fn complete(app: &App, conn: &Connection, mut device: Device) -> ApiResult<Devic
     let now = now_ms();
     device.last_seen_at = device.last_seen_at.max(app.last_seen(device.id));
     device.online = device.paired && device.last_seen_at.is_some_and(|at| now - at < ONLINE_MS);
+    if let Some(id) = device.status.as_ref().and_then(|s| s.media_id) {
+        device.preview = conn
+            .prepare_cached("SELECT kind, has_thumb FROM media WHERE id = ?1")?
+            .query_row([id], |r| {
+                Ok(Preview {
+                    id,
+                    kind: r.get(0)?,
+                    has_thumbnail: r.get(1)?,
+                })
+            })
+            .optional()?;
+    }
     if let Some(content) = Content::load(conn, device.id)? {
         device.in_sync = device
             .status
@@ -323,7 +347,7 @@ fn two_days() -> i64 {
     48
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub struct Timeline {
     timezone: String,
     segments: Vec<Segment>,
@@ -336,6 +360,34 @@ pub async fn timeline(
     Id(id): Id,
     Query(query): Query<TimelineQuery>,
 ) -> ApiResult<Json<Timeline>> {
+    plans(app, Some(id), query)
+        .await?
+        .remove(&id)
+        .map(Json)
+        .ok_or_else(|| ApiError::not_found("display"))
+}
+
+/// One request and one common time origin for the entire display wall.
+pub async fn timelines(
+    State(app): State<Ctx>,
+    _: Admin,
+    Query(query): Query<TimelineQuery>,
+) -> ApiResult<Json<BTreeMap<i64, Timeline>>> {
+    Ok(Json(plans(app, None, query).await?))
+}
+
+#[derive(PartialOrd, Ord, PartialEq, Eq)]
+struct PlanKey {
+    timezone: String,
+    default_playlist: Option<i64>,
+    schedule_ids: Vec<i64>,
+}
+
+async fn plans(
+    app: Ctx,
+    only: Option<i64>,
+    query: TimelineQuery,
+) -> ApiResult<BTreeMap<i64, Timeline>> {
     if !(1..=24 * 31).contains(&query.hours) {
         return Err(ApiError::invalid(
             "hours",
@@ -346,23 +398,93 @@ pub async fn timeline(
         .from
         .unwrap_or_else(now_ms)
         .clamp(0, 4_102_444_800_000);
-    let content = app
+    // Bound expensive previews, leaving the rest of the blocking pool free
+    // for the database, password checks and file streaming.
+    static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+    let permit = SLOTS.acquire().await.map_err(ApiError::internal)?;
+    let (audiences, rules, playable) = app
         .db
-        .call(move |c| Content::load(c, id)?.ok_or_else(|| ApiError::not_found("display")))
+        .call(move |conn| {
+            let defaults = settings::load(conn)?;
+            let mut displays = conn.prepare_cached(
+                "SELECT id, timezone, default_playlist_id FROM devices WHERE ?1 IS NULL OR id = ?1",
+            )?;
+            let mut applicable = conn.prepare_cached(&format!(
+                "SELECT id FROM schedules s WHERE enabled AND {} ORDER BY id",
+                schedules::APPLIES
+            ))?;
+            let mut audiences = BTreeMap::<PlanKey, Vec<i64>>::new();
+            let mut rows = displays.query([only])?;
+            while let Some(row) = rows.next()? {
+                let id: i64 = row.get(0)?;
+                let key = PlanKey {
+                    timezone: row
+                        .get::<_, Option<String>>(1)?
+                        .unwrap_or_else(|| defaults.timezone.clone()),
+                    default_playlist: row
+                        .get::<_, Option<i64>>(2)?
+                        .or(defaults.default_playlist_id),
+                    schedule_ids: applicable
+                        .query_map([id], |r| r.get(0))?
+                        .collect::<Result<_, _>>()?,
+                };
+                audiences.entry(key).or_default().push(id);
+            }
+            let rules = conn
+                .prepare_cached(
+                    "SELECT id, playlist_id, priority, rule FROM schedules WHERE enabled",
+                )?
+                .query_map([], |r| {
+                    let id = r.get(0)?;
+                    Ok((
+                        id,
+                        signox_core::Schedule {
+                            id,
+                            playlist_id: r.get(1)?,
+                            priority: r.get(2)?,
+                            rule: schedules::parse_rule(3, &r.get::<_, String>(3)?)?,
+                        },
+                    ))
+                })?
+                .collect::<Result<BTreeMap<_, _>, _>>()?;
+            let playable = conn
+                .prepare_cached("SELECT DISTINCT playlist_id FROM playlist_items")?
+                .query_map([], |r| r.get::<_, i64>(0))?
+                .collect::<Result<BTreeSet<_>, _>>()?;
+            Ok((audiences, rules, playable))
+        })
         .await?;
-    let tz = time_zone(content.timezone())
-        .ok_or_else(|| ApiError::internal("stored timezone is unknown"))?;
-    let segments = build_timeline(
-        &content.schedules,
-        content.default_playlist,
-        &tz,
-        from,
-        from + query.hours * 3_600_000,
-        200,
-        |id| content.is_playable(id),
-    );
-    Ok(Json(Timeline {
-        timezone: content.timezone().to_owned(),
-        segments,
-    }))
+    // Resolve each distinct plan once, outside SQLite and the HTTP workers.
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        let mut result = BTreeMap::new();
+        for (key, devices) in audiences {
+            let tz = time_zone(&key.timezone)
+                .ok_or_else(|| ApiError::internal("stored timezone is unknown"))?;
+            let schedules: Vec<_> = key
+                .schedule_ids
+                .iter()
+                .map(|id| rules[id].clone())
+                .collect();
+            let segments = build_timeline(
+                &schedules,
+                key.default_playlist,
+                &tz,
+                from,
+                from + query.hours * 3_600_000,
+                200,
+                |id| playable.contains(&id),
+            );
+            let plan = Timeline {
+                timezone: key.timezone,
+                segments,
+            };
+            for id in devices {
+                result.insert(id, plan.clone());
+            }
+        }
+        Ok(result)
+    })
+    .await
+    .map_err(ApiError::internal)?
 }

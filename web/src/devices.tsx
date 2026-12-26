@@ -1,10 +1,10 @@
 import { useState } from "preact/hooks";
-import { api, type Device, type DeviceSettings, type Media, type PlaylistSummary, type Schedule, type Settings } from "./api";
+import { api, type Device, type DeviceSettings, type PlaylistSummary, type Schedule, type Settings, type Timeline } from "./api";
 import { ago, bytes, clock, hue } from "./format";
 import { GroupsDialog } from "./groups";
 import { Band, changes, HourAxis, playlistName } from "./guide";
 import { TIMEZONES } from "./settings";
-import { Await, Button, Confirm, Dialog, Empty, Field, type Question, Thumb, toast, useLoad, useSubmit } from "./ui";
+import { Await, Button, Confirm, Dialog, Empty, Field, Problem, type Question, Thumb, toast, useLoad, useSubmit } from "./ui";
 
 const REFRESH = 10_000;
 const MAX_SKEW = 60_000;
@@ -28,30 +28,36 @@ export function condition(d: Device): [Tone, string] {
   return ["good", "Playing"];
 }
 
-function Screen({ device: d, media }: { device: Device; media: Media[] }) {
-  const playing = d.online && d.status?.playback === "playing" ? media.find((m) => m.id === d.status?.media_id) : undefined;
+function Screen({ device: d }: { device: Device }) {
+  const playing = d.online && d.status?.playback === "playing";
   return (
     <div class={`screen${d.rotation % 180 ? " upright" : ""}`}>
-      {playing ? <Thumb media={playing} /> : <span class="dark">{d.online ? "No content" : "No signal"}</span>}
+      {playing && d.preview ? <Thumb media={d.preview} /> : <span class="dark">{!d.online ? "No signal" : playing ? "No preview" : "No content"}</span>}
     </div>
   );
+}
+
+function planKey(device: Device) {
+  return [device.id, device.timezone, device.default_playlist_id, device.expected_schedule_id, device.expected_playlist_id];
 }
 
 export function Devices() {
   const loaded = useLoad(
     async () => {
-      const [devices, playlists, media, settings, groups] = await Promise.all([
+      const [devices, playlists, settings, groups] = await Promise.all([
         api.devices(),
         api.playlists(),
-        api.media(),
         api.settings(),
         api.groups(),
       ]);
-      return { devices, playlists, media, settings, groups, now: Date.now() };
+      const mediaCount = devices.length ? 0 : (await api.overview()).media_count;
+      return { devices, playlists, mediaCount, settings, groups, now: Date.now() };
     },
     [],
     REFRESH,
   );
+  const plansKey = loaded.data?.devices.length ? JSON.stringify(loaded.data.devices.map(planKey)) : "";
+  const plans = useLoad<Record<number, Timeline>>(async () => plansKey ? api.timelines() : {}, [plansKey], 60_000);
   const [pairing, setPairing] = useState(false);
   const [grouping, setGrouping] = useState(false);
   return (
@@ -67,25 +73,26 @@ export function Devices() {
         </div>
       </div>
       <Await of={loaded}>
-        {({ devices, playlists, media, settings, now }) =>
+        {({ devices, playlists, mediaCount, settings, now }) =>
           devices.length === 0 ? (
-            <FirstSteps media={media.length} playlists={playlists.length} />
+            <FirstSteps media={mediaCount} playlists={playlists.length} />
           ) : (
             <div class="guide">
-              <HourAxis start={now} hours={24} zone={settings.timezone} step={3} />
+              {plans.error && <Problem>{plans.error} The schedule preview may be out of date.</Problem>}
+              <HourAxis start={plans.data?.[devices[0]!.id]?.segments[0]?.start_ms ?? now} hours={24} zone={settings.timezone} step={3} />
               <ul>
                 {devices.map((d) => {
                   const [tone, text] = condition(d);
                   return (
                     <li key={d.id}>
                       <a href={`#/displays/${d.id}`}>
-                        <Screen device={d} media={media} />
+                        <Screen device={d} />
                         <span class="grow">
                           <strong>{d.name}</strong>
                           <span class={`state ${tone}`}>{text}</span>
                         </span>
                       </a>
-                      <Plan device={d} playlists={playlists} />
+                      <Plan device={d} playlists={playlists} timeline={plans.data?.[d.id]} />
                     </li>
                   );
                 })}
@@ -141,11 +148,11 @@ function FirstSteps({ media, playlists }: { media: number; playlists: number }) 
 }
 
 /** The next hours of a display. */
-function Plan({ device, playlists, schedules, hours = 24 }: { device: Device; playlists: PlaylistSummary[]; schedules?: Schedule[]; hours?: number }) {
-  const settings = JSON.stringify([device.timezone, device.default_playlist_id, device.expected_schedule_id, device.expected_playlist_id]);
-  const timeline = useLoad(() => api.timeline(device.id, hours), [device.id, hours, settings], 60_000);
-  if (!timeline.data) return null;
-  const { segments, timezone } = timeline.data;
+function Plan({ device, playlists, schedules, timeline, hours = 24 }: {
+  device: Device; playlists: PlaylistSummary[]; schedules?: Schedule[]; timeline: Timeline | undefined; hours?: number;
+}) {
+  if (!timeline) return null;
+  const { segments, timezone } = timeline;
   const first = segments[0];
   if (!first) return null;
   const nameOf = playlistName(playlists);
@@ -162,7 +169,7 @@ function Plan({ device, playlists, schedules, hours = 24 }: { device: Device; pl
               <span>{s === first ? "Now" : clock(s.start_ms, timezone, true)}</span>
               <strong>{nameOf(s.playlist_id)}</strong>
               <span class="quiet">
-                {s.schedule_id === null ? "Default" : `Schedule “${schedules.find((x) => x.id === s.schedule_id)?.name}”`}
+                {s.schedule_id === null ? "Default" : `Schedule “${schedules.find((x) => x.id === s.schedule_id)?.name ?? "Unavailable"}”`}
               </span>
             </li>
           ))}
@@ -228,19 +235,20 @@ function PairDialog({ replace, onClose, onPaired }: { replace?: Device; onClose:
 export function DevicePage({ id }: { id: number }) {
   const loaded = useLoad(
     async () => {
-      const [device, playlists, media, schedules, settings, events] = await Promise.all([
+      const [device, playlists, schedules, settings, events] = await Promise.all([
         api.device(id),
         api.playlists(),
-        api.media(),
         api.schedules(),
         api.settings(),
         api.deviceEvents(id),
       ]);
-      return { device, playlists, media, schedules, settings, events };
+      return { device, playlists, schedules, settings, events };
     },
     [id],
     REFRESH,
   );
+  const key = loaded.data ? JSON.stringify(planKey(loaded.data.device)) : "";
+  const plan = useLoad(async () => key ? api.timeline(id, 48) : undefined, [id, key], 60_000);
   const [question, setQuestion] = useState<Question | null>(null);
   const [pairing, setPairing] = useState(false);
   return (
@@ -249,7 +257,7 @@ export function DevicePage({ id }: { id: number }) {
         All displays
       </a>
       <Await of={loaded}>
-        {({ device: d, playlists, media, schedules, settings, events }) => {
+        {({ device: d, playlists, schedules, settings, events }) => {
           const [tone, text] = condition(d);
           const s = d.status;
           const skew = Math.round((d.clock_skew_ms ?? 0) / 1000);
@@ -261,9 +269,10 @@ export function DevicePage({ id }: { id: number }) {
               </div>
               <div class="device">
                 <div>
-                  <Screen device={d} media={media} />
+                  <Screen device={d} />
                   <h2>Next 48 hours</h2>
-                  <Plan device={d} playlists={playlists} schedules={schedules} hours={48} />
+                  {plan.error && <Problem>{plan.error} The schedule preview may be out of date.</Problem>}
+                  <Plan device={d} playlists={playlists} schedules={schedules} timeline={plan.data ?? undefined} hours={48} />
                   <h2>Messages from the display</h2>
                   {events.length === 0 ? (
                     <p class="quiet">The display has reported no problems.</p>
