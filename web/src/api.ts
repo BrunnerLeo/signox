@@ -68,6 +68,16 @@ export interface Group {
   device_ids: number[];
 }
 
+/** The build of the app that the displays install by themselves. */
+export interface PlayerApp {
+  sha256: string;
+  size: number;
+  name: string;
+  uploaded_at: number;
+  displays: number;
+  installed: number;
+}
+
 export interface DeviceStatus {
   app_version: string;
   os_version: string;
@@ -169,11 +179,12 @@ export function toError(status: number, text: string): ApiError {
 
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   let response: Response;
+  const file = body instanceof Blob;
   try {
     response = await fetch(`/api${path}`, {
       method,
-      headers: body === undefined ? HEADERS : { ...HEADERS, "content-type": "application/json" },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      headers: body === undefined || file ? HEADERS : { ...HEADERS, "content-type": "application/json" },
+      body: body === undefined || file ? body : JSON.stringify(body),
     });
   } catch {
     throw new ApiError(0, "offline", "The server cannot be reached. Check the connection and try again.");
@@ -217,6 +228,10 @@ export const api = {
   saveSchedule: (id: number | null, input: ScheduleInput) =>
     id === null ? call<Schedule>("POST", "/schedules", input) : call<Schedule>("PUT", `/schedules/${id}`, input),
   deleteSchedule: (id: number) => call<void>("DELETE", `/schedules/${id}`),
+
+  playerApp: () => call<PlayerApp | null>("GET", "/player-app"),
+  uploadPlayerApp: (file: File) => call<PlayerApp>("PUT", `/player-app?name=${encodeURIComponent(file.name)}`, file),
+  removePlayerApp: () => call<void>("DELETE", "/player-app"),
 
   groups: () => call<Group[]>("GET", "/groups"),
   saveGroup: (id: number | null, input: { name: string; device_ids: number[] }) =>

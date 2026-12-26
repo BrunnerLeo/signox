@@ -12,6 +12,9 @@ class Playlist(val id: Long, val name: String, val items: List<Item>)
 
 class Media(val id: Long, val name: String, val isVideo: Boolean, val mime: String, val size: Long, val sha256: String)
 
+/** The build of the app that the CMS wants its displays to run. */
+class AppOffer(val sha256: String, val size: Long)
+
 /** Everything the CMS wants this display to show. Immutable. */
 class Manifest(
     val revision: String,
@@ -27,6 +30,7 @@ class Manifest(
     val playlists: Map<Long, Playlist>,
     val schedules: List<Schedule>,
     val media: Map<Long, Media>,
+    val app: AppOffer?,
 ) {
     companion object {
         private val SHA256 = Regex("[0-9a-f]{64}")
@@ -69,6 +73,12 @@ class Manifest(
                 // take the others down.
                 schedules = root.getJSONArray("schedules").objects().mapNotNull(Schedule::parse),
                 media = media,
+                // An offer that cannot be used must not take the content down.
+                app = root.optJSONObject("app")?.let { a ->
+                    val sha256 = a.optString("sha256")
+                    val size = a.optLong("size")
+                    if (SHA256.matches(sha256) && size > 0) AppOffer(sha256, size) else null
+                },
             )
         }
     }

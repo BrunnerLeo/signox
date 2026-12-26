@@ -92,7 +92,7 @@ pub struct UploadQuery {
 }
 
 /// Deletes an unfinished upload when the request fails or is dropped.
-struct TempFile(std::path::PathBuf);
+pub(crate) struct TempFile(pub std::path::PathBuf);
 
 impl Drop for TempFile {
     fn drop(&mut self) {
@@ -100,18 +100,14 @@ impl Drop for TempFile {
     }
 }
 
-/// Receives a file as the raw request body. It becomes visible only after it
-/// has been completely received, checked and flushed to disk.
-pub async fn upload(
-    State(app): State<Ctx>,
-    _: Admin,
-    Query(query): Query<UploadQuery>,
-    headers: HeaderMap,
+/// Writes a request body of at most `max` bytes to a temporary file, flushed
+/// to disk. Returns the file, its size and its SHA-256.
+pub(crate) async fn receive(
+    app: &App,
+    headers: &HeaderMap,
     body: Body,
-) -> ApiResult<(StatusCode, Json<Media>)> {
-    let name = clean_label(&query.name, NAME_LEN)
-        .ok_or_else(|| ApiError::invalid("name", "Enter a file name of up to 200 characters."))?;
-    let max = app.config.max_upload_bytes;
+    max: u64,
+) -> ApiResult<(TempFile, u64, String)> {
     let too_large = || {
         ApiError::new(
             StatusCode::PAYLOAD_TOO_LARGE,
@@ -169,7 +165,21 @@ pub async fn upload(
     }
     file.flush().await?;
     file.into_inner().sync_all().await?;
-    let sha256 = hex(&hasher.finalize());
+    Ok((temp, size, hex(&hasher.finalize())))
+}
+
+/// Receives a file as the raw request body. It becomes visible only after it
+/// has been completely received, checked and flushed to disk.
+pub async fn upload(
+    State(app): State<Ctx>,
+    _: Admin,
+    Query(query): Query<UploadQuery>,
+    headers: HeaderMap,
+    body: Body,
+) -> ApiResult<(StatusCode, Json<Media>)> {
+    let name = clean_label(&query.name, NAME_LEN)
+        .ok_or_else(|| ApiError::invalid("name", "Enter a file name of up to 200 characters."))?;
+    let (temp, size, sha256) = receive(&app, &headers, body, app.config.max_upload_bytes).await?;
 
     let path = temp.0.clone();
     let info = tokio::task::spawn_blocking(move || probe(&path))
@@ -286,17 +296,20 @@ pub async fn remove(State(app): State<Ctx>, _: Admin, Id(id): Id) -> ApiResult<S
         .await
 }
 
-/// Streams a file with support for `Range` requests.
+/// Streams a media file with support for `Range` requests.
 pub async fn serve_file(app: &App, sha256: &str, mime: &str, request: Request) -> Response {
+    serve(app.media_path(sha256), mime, request).await
+}
+
+pub(crate) async fn serve(path: std::path::PathBuf, mime: &str, request: Request) -> Response {
     let mime = mime.parse().expect("stored types are valid");
-    let service =
-        ServeFile::new_with_mime(app.media_path(sha256), &mime).with_buf_chunk_size(128 * 1024);
+    let service = ServeFile::new_with_mime(&path, &mime).with_buf_chunk_size(128 * 1024);
     let mut response = match service.oneshot(request).await {
         Ok(response) => response.map(Body::new),
         Err(never) => match never {},
     };
     if response.status() == StatusCode::NOT_FOUND {
-        tracing::error!(sha256, "a media file is missing from the data directory");
+        tracing::error!(path = %path.display(), "a file is missing from the data directory");
         return ApiError::new(
             StatusCode::NOT_FOUND,
             "file_missing",

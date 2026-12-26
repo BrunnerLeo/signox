@@ -1,24 +1,25 @@
-import { useState } from "preact/hooks";
-import { api, type PlaylistSummary, type Settings } from "./api";
-import { bytes } from "./format";
-import { Await, Button, Field, toast, toastError, useLoad, useSubmit } from "./ui";
+import { useRef, useState } from "preact/hooks";
+import { api, type PlayerApp, type PlaylistSummary, type Settings } from "./api";
+import { ago, bytes } from "./format";
+import { Await, Button, Confirm, Field, toast, toastError, useLoad, useSubmit } from "./ui";
 
 export const TIMEZONES = ["UTC", ...Intl.supportedValuesOf("timeZone").filter((z) => z !== "UTC")];
 
 export function SettingsPage({ username }: { username: string }) {
   const loaded = useLoad(async () => {
-    const [settings, playlists, overview] = await Promise.all([api.settings(), api.playlists(), api.overview()]);
-    return { settings, playlists, overview };
+    const [settings, playlists, overview, app] = await Promise.all([api.settings(), api.playlists(), api.overview(), api.playerApp()]);
+    return { settings, playlists, overview, app };
   });
   const signOut = () => api.logout().then(() => location.reload(), toastError);
   return (
     <>
       <h1 class="unseen">Settings</h1>
       <Await of={loaded}>
-        {({ settings, playlists, overview: o }) => (
+        {({ settings, playlists, overview: o, app }) => (
           <div class="settings">
             <Defaults key={JSON.stringify(settings)} settings={settings} playlists={playlists} onSaved={loaded.reload} />
             <Alerts key={`alerts ${JSON.stringify(settings)}`} settings={settings} onSaved={loaded.reload} />
+            <Updates app={app} onChanged={loaded.reload} />
             <Password />
             <section>
               <h2>Server</h2>
@@ -160,6 +161,75 @@ function Alerts({ settings, onSaved }: { settings: Settings; onSaved: () => Prom
           </Button>
         </div>
       </form>
+    </section>
+  );
+}
+
+function Updates({ app, onChanged }: { app: PlayerApp | null; onChanged: () => Promise<void> }) {
+  const [busy, setBusy] = useState(false);
+  const [removing, setRemoving] = useState(false);
+  const picker = useRef<HTMLInputElement>(null);
+  const upload = async (file: File | undefined) => {
+    if (!file) return;
+    setBusy(true);
+    await api
+      .uploadPlayerApp(file)
+      .then(() => toast("App uploaded. The displays install it by themselves."), toastError);
+    if (picker.current) picker.current.value = "";
+    setBusy(false);
+    await onChanged();
+  };
+  return (
+    <section>
+      <h2>App on the displays</h2>
+      <p class="quiet">
+        Upload a newer APK of the Signox player and every display installs it by itself. It must be signed with the same key
+        as the installed app. The first time, someone has to allow the installation on each screen.
+      </p>
+      {app && (
+        <dl>
+          <dt>File</dt>
+          <dd>
+            {app.name}, {bytes(app.size)}
+          </dd>
+          <dt>Uploaded</dt>
+          <dd>{ago(app.uploaded_at)}</dd>
+          <dt>Installed</dt>
+          <dd>
+            {app.displays === 0 ? "No display is paired" : `On ${app.installed} of ${app.displays} ${app.displays === 1 ? "display" : "displays"}`}
+          </dd>
+        </dl>
+      )}
+      <input
+        ref={picker}
+        class="unseen"
+        type="file"
+        accept=".apk,application/vnd.android.package-archive"
+        tabIndex={-1}
+        aria-hidden="true"
+        onChange={(e) => upload(e.currentTarget.files?.[0])}
+      />
+      <div class="actions">
+        <Button kind={app ? "plain" : "primary"} busy={busy} onClick={() => picker.current?.click()}>
+          {app ? "Upload another APK" : "Upload APK"}
+        </Button>
+        {app && <Button onClick={() => setRemoving(true)}>Stop offering</Button>}
+      </div>
+      {removing && (
+        <Confirm
+          onClose={() => setRemoving(false)}
+          question={{
+            title: "Stop offering this app?",
+            text: "Displays keep the version that they have installed. Displays that have not installed it yet stay on their old version.",
+            action: "Stop offering",
+            run: async () => {
+              await api.removePlayerApp();
+              toast("The app is no longer offered");
+              await onChanged();
+            },
+          }}
+        />
+      )}
     </section>
   );
 }

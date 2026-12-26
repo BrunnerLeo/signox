@@ -20,6 +20,7 @@ use crate::{
     db::is_unique_violation,
     error::{ApiError, ApiResult, Id, Input},
     media::serve_file,
+    player_app,
     playlists::Fit,
     ratelimit::Limit,
     schedules::{APPLIES, parse_rule},
@@ -136,6 +137,15 @@ pub struct Content {
     playlists: Vec<ContentPlaylist>,
     pub schedules: Vec<Schedule>,
     media: Vec<ContentMedia>,
+    /// The APK that the player should be running.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    app: Option<AppOffer>,
+}
+
+#[derive(Debug, Serialize)]
+struct AppOffer {
+    sha256: String,
+    size: i64,
 }
 
 #[derive(Debug, Serialize)]
@@ -280,6 +290,10 @@ impl Content {
             playlists,
             schedules,
             media,
+            app: player_app::load(conn)?.map(|app| AppOffer {
+                sha256: app.sha256,
+                size: app.size,
+            }),
         }))
     }
 
@@ -399,6 +413,9 @@ pub struct Status {
     /// Bytes still to be downloaded before new content becomes active.
     pub pending_bytes: i64,
     pub sync_error: Option<String>,
+    /// SHA-256 of the installed APK.
+    #[serde(default)]
+    pub app_sha256: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
@@ -442,6 +459,7 @@ pub async fn status(
     status.os_version = shorten(&status.os_version, 80);
     status.revision = status.revision.map(|r| shorten(&r, 64));
     status.sync_error = status.sync_error.map(|e| shorten(&e, 300));
+    status.app_sha256 = status.app_sha256.map(|h| shorten(&h, 64));
     let json = serde_json::to_string(&status).map_err(ApiError::internal)?;
     app.db
         .call(move |conn| {

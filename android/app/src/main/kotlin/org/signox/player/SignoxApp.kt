@@ -17,6 +17,7 @@ import java.io.File
 import java.util.concurrent.Executors
 import kotlin.system.exitProcess
 import org.signox.core.Agent
+import org.signox.core.AppUpdates
 import org.signox.core.DeviceInfo
 import org.signox.core.MediaStore
 import org.signox.core.Phase
@@ -47,7 +48,11 @@ class SignoxApp : Application(), Agent.Listener {
         state = StateStore(File(noBackupFilesDir, "state"))
         store = MediaStore(File(noBackupFilesDir, "media"), RESERVE_BYTES)
         val model = "${Build.MANUFACTURER} ${Build.MODEL}".trim().take(100)
-        agent = Agent(state, store, DeviceInfo(model, version, Build.VERSION.RELEASE), this)
+        val installer = AppInstaller(this)
+        agent = Agent(
+            state, store, DeviceInfo(model, version, Build.VERSION.RELEASE), this,
+            updates = AppUpdates(MediaStore(File(noBackupFilesDir, "update"), RESERVE_BYTES), { installer.installed }, installer::install),
+        )
         reportLastCrash()
         getSystemService(ConnectivityManager::class.java)
             .registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {

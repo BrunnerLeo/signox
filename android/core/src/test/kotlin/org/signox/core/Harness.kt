@@ -84,6 +84,10 @@ class Cms(private val dir: File, private val tls: Pair<File, File>? = null) : Au
     fun call(method: String, path: String, body: JSONObject? = null): String =
         send(method, path, body?.let { HttpRequest.BodyPublishers.ofString(it.toString()) } ?: HttpRequest.BodyPublishers.noBody()).body()
 
+    /** Offers [data] to the players as their app and returns its SHA-256. */
+    fun offerApp(data: ByteArray): String =
+        JSONObject(send("PUT", "/api/player-app?name=test.apk", HttpRequest.BodyPublishers.ofByteArray(data)).body()).getString("sha256")
+
     fun upload(file: File): Long =
         JSONObject(send("POST", "/api/media?name=${file.name}", HttpRequest.BodyPublishers.ofFile(file.toPath())).body()).getLong("id")
 
@@ -195,7 +199,16 @@ class HeadlessPlayer(private val dir: File, free: () -> Long = { Long.MAX_VALUE 
     val agent = Agent(
         state, store, DeviceInfo("Test player", "test", "JVM"), this,
         Agent.Timing(longPollSeconds = 20, pairingPollMs = 50, reportMs = 500, firstRetryMs = 50, lastRetryMs = 200),
+        AppUpdates(MediaStore(File(dir, "update"), 0, free), { installedApp }, { file -> install(file) }),
     )
+
+    /** The build that this player claims to run, and what it was asked to install. */
+    @Volatile
+    var installedApp: String? = "0".repeat(64)
+    val installs = CopyOnWriteArrayList<ByteArray>()
+
+    @Volatile
+    var install: (File) -> Unit = { installs += it.readBytes() }
 
     override fun onPhase(phase: Phase) {
         phases += phase

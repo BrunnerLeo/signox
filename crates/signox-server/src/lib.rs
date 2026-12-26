@@ -12,6 +12,7 @@ mod devices;
 mod error;
 mod groups;
 mod media;
+mod player_app;
 mod playlists;
 mod probe;
 mod ratelimit;

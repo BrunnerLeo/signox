@@ -389,6 +389,9 @@ async fn every_management_endpoint_needs_a_session() {
         ("POST", "/api/schedules"),
         ("PUT", "/api/schedules/1"),
         ("DELETE", "/api/schedules/1"),
+        ("GET", "/api/player-app"),
+        ("PUT", "/api/player-app?name=a.apk"),
+        ("DELETE", "/api/player-app"),
         ("GET", "/api/groups"),
         ("POST", "/api/groups"),
         ("PUT", "/api/groups/1"),
@@ -1467,4 +1470,161 @@ async fn a_schedule_for_a_group_reaches_exactly_its_displays() {
         (&json!(false), &json!([]))
     );
     assert_eq!(playlists(&second_token).await, (0, 0));
+}
+
+// ---- App for the players -------------------------------------------------------
+
+/// Has the two entries that every APK has; enough for the check on upload.
+fn apk(tag: &str) -> Vec<u8> {
+    format!("PK\x03\x04 AndroidManifest.xml classes.dex {tag}").into_bytes()
+}
+
+#[tokio::test]
+async fn an_uploaded_app_is_offered_to_the_players_and_survives_a_backup() {
+    let cms = Cms::new().await;
+    let (id, token) = cms.pair("TV").await;
+    let put = async |name: &str, data: Vec<u8>| {
+        let path = format!("/api/player-app?name={name}");
+        send(
+            &cms.router,
+            cms.request("PUT", &path).body(data.into()).unwrap(),
+        )
+        .await
+    };
+    let manifest = cms
+        .device(&token, "/api/device/manifest", &[])
+        .await
+        .expect(200);
+    assert!(manifest.json().get("app").is_none());
+    let etag = manifest.headers["etag"].to_str().unwrap().to_owned();
+    assert_eq!(
+        cms.get("/api/player-app").await.expect(200).json(),
+        Value::Null
+    );
+    cms.device(&token, "/api/device/app", &[]).await.expect(404);
+
+    put("photo.apk", fixture("poster.png"))
+        .await
+        .error(422, "unsupported_media");
+    put("empty.apk", Vec::new())
+        .await
+        .error(422, "unsupported_media");
+    let first = put("signox-1.apk", apk("one")).await.expect(200).json();
+    assert_eq!(
+        (
+            &first["name"],
+            &first["size"],
+            &first["displays"],
+            &first["installed"]
+        ),
+        (
+            &json!("signox-1.apk"),
+            &json!(apk("one").len()),
+            &json!(1),
+            &json!(0)
+        )
+    );
+    let sha = first["sha256"].as_str().unwrap().to_owned();
+
+    // The player hears of it at once and can fetch it in parts.
+    let manifest = cms
+        .device(
+            &token,
+            "/api/device/manifest?wait=30",
+            &[("if-none-match", &etag)],
+        )
+        .await
+        .expect(200)
+        .json();
+    assert_eq!(
+        manifest["app"],
+        json!({"sha256": sha, "size": apk("one").len()})
+    );
+    assert_eq!(
+        cms.device(&token, "/api/device/app", &[])
+            .await
+            .expect(200)
+            .body,
+        apk("one")
+    );
+    assert_eq!(
+        cms.device(&token, "/api/device/app", &[("range", "bytes=4-")])
+            .await
+            .expect(206)
+            .body,
+        apk("one")[4..]
+    );
+    cms.device("wrong", "/api/device/app", &[])
+        .await
+        .expect(401);
+
+    // Once the player reports this file, it counts as installed.
+    let report = Request::builder()
+        .method("POST")
+        .uri("/api/device/status")
+        .header("authorization", format!("Bearer {token}"))
+        .header("content-type", "application/json")
+        .body(
+            json!({"app_version": "0.2.0", "os_version": "14", "revision": null, "playback": "idle",
+            "playlist_id": null, "schedule_id": null, "media_id": null, "cache_bytes": 1, "free_bytes": 2,
+            "pending_bytes": 0, "sync_error": null, "clock_ms": 0, "events": [], "app_sha256": sha})
+                .to_string()
+                .into(),
+        )
+        .unwrap();
+    send(&cms.router, report).await.expect(204);
+    assert_eq!(cms.get("/api/player-app").await.json()["installed"], 1);
+    assert_eq!(
+        cms.get(&format!("/api/devices/{id}")).await.json()["status"]["app_sha256"],
+        sha
+    );
+
+    // A newer file replaces the old one on disk.
+    put("signox-2.apk", apk("two")).await.expect(200);
+    let stored = || {
+        std::fs::read_dir(cms.dir.path().join("data/app"))
+            .unwrap()
+            .count()
+    };
+    assert_eq!(
+        (
+            stored(),
+            cms.get("/api/player-app").await.json()["installed"].clone()
+        ),
+        (1, json!(0))
+    );
+
+    let saved = cms.dir.path().join("backup");
+    backup::create(&cms.app.config.data_dir, &saved).unwrap();
+    let fresh = TempDir::new().unwrap();
+    backup::restore(fresh.path(), &saved, false).unwrap();
+    assert_eq!(
+        std::fs::read_dir(fresh.path().join("app")).unwrap().count(),
+        1
+    );
+    // A backup with a damaged app is refused.
+    let file = std::fs::read_dir(saved.join("app"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    std::fs::write(file, "damaged").unwrap();
+    assert!(
+        backup::restore(TempDir::new().unwrap().path(), &saved, false)
+            .unwrap_err()
+            .contains("is damaged")
+    );
+
+    cms.call("DELETE", "/api/player-app", Value::Null)
+        .await
+        .expect(204);
+    assert_eq!(stored(), 0);
+    assert!(
+        cms.device(&token, "/api/device/manifest", &[])
+            .await
+            .json()
+            .get("app")
+            .is_none()
+    );
 }

@@ -1,5 +1,6 @@
 package org.signox.core
 
+import java.io.File
 import java.io.IOException
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.thread
@@ -31,6 +32,14 @@ data class PlaybackState(
     val mediaId: Long? = null,
 )
 
+/**
+ * Lets the agent replace the running app with the build that the CMS offers.
+ * [installed] is the SHA-256 of the running build, or null if it is unknown.
+ * [install] gets the verified file and throws [IOException] with the reason
+ * if it cannot be used.
+ */
+class AppUpdates(val store: MediaStore, val installed: () -> String?, val install: (File) -> Unit)
+
 data class DeviceInfo(val model: String, val appVersion: String, val osVersion: String)
 
 /**
@@ -44,6 +53,7 @@ class Agent(
     private val device: DeviceInfo,
     private val listener: Listener,
     private val timing: Timing = Timing(),
+    private val updates: AppUpdates? = null,
 ) {
     /** Called on the threads of the agent. */
     interface Listener {
@@ -315,6 +325,7 @@ class Agent(
             pending = fresh.takeIf { it.revision != active?.revision }
             state.pending = pending
         }
+        update(session, client, token)
         val target = pending ?: active ?: return
         clean()
         fetch(session, client, token, target)
@@ -331,6 +342,36 @@ class Agent(
             clean()
         }
         if (media.missing(target).isEmpty()) session.set(SyncState())
+    }
+
+    /** A build that was handed to the system or refused; it is not tried again. */
+    private var triedApp: String? = null
+
+    /** Fetches the build of the app that the CMS offers and has it installed. */
+    private fun update(session: Session, client: CmsClient, token: String) {
+        val updates = updates ?: return
+        val offer = (pending ?: active)?.app
+        val installed = updates.installed()
+        if (offer == null || offer.sha256 == installed) return updates.store.retain(emptyList())
+        if (installed == null || offer.sha256 == triedApp) return
+        val file = Media(0, "the app update", false, "application/vnd.android.package-archive", offer.size, offer.sha256)
+        updates.store.retain(listOf(file))
+        try {
+            if (!updates.store.has(file)) updates.store.download(file) { offset, consume ->
+                client.downloadApp(token, offset) { start, input -> consume(start, input.guarded(session)) }
+            }
+            session.check()
+            triedApp = offer.sha256
+            updates.install(updates.store.file(file))
+        } catch (e: IOException) {
+            // Without a connection the next round tries again. Everything else
+            // would fail the same way, and the content matters more.
+            val permanent = triedApp == offer.sha256 || e is StorageFullException || e is CorruptDownloadException ||
+                (e is ServerException && e.status == 404)
+            if (!permanent) throw e
+            triedApp = offer.sha256
+            event("app_update", "The app update was not installed: ${e.message}")
+        }
     }
 
     private fun clean() {
@@ -410,6 +451,7 @@ class Agent(
         .put("pending_bytes", sync.pendingBytes)
         .put("sync_error", sync.error ?: JSONObject.NULL)
         .put("clock_ms", System.currentTimeMillis())
+        .put("app_sha256", updates?.installed() ?: JSONObject.NULL)
         .put("events", JSONArray(events))
 
     private companion object {

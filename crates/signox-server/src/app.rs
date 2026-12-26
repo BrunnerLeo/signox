@@ -23,7 +23,7 @@ use crate::{
     db::Db,
     device_api, devices,
     error::{ApiError, ApiResult},
-    groups, media, playlists,
+    groups, media, player_app, playlists,
     ratelimit::RateLimiter,
     schedules, settings,
     util::{now_ms, pairing_code, sha256_hex},
@@ -74,7 +74,7 @@ impl App {
             }
             _ => {}
         }
-        for sub in [tmp, dir.join("media"), dir.join("thumbs")] {
+        for sub in [tmp, dir.join("media"), dir.join("thumbs"), dir.join("app")] {
             fs::create_dir_all(&sub)
                 .map_err(|e| format!("cannot create {}: {e}", sub.display()))?;
         }
@@ -97,6 +97,13 @@ impl App {
 
     pub(crate) fn media_path(&self, sha256: &str) -> PathBuf {
         self.config.data_dir.join("media").join(sha256)
+    }
+
+    pub(crate) fn player_app_path(&self, sha256: &str) -> PathBuf {
+        self.config
+            .data_dir
+            .join("app")
+            .join(format!("{sha256}.apk"))
     }
 
     pub(crate) fn thumb_path(&self, media_id: i64) -> PathBuf {
@@ -164,6 +171,7 @@ pub fn health_router(app: Ctx) -> Router {
 pub fn router(app: Ctx) -> Router {
     let uploads = Router::new()
         .route("/api/media", post(media::upload))
+        .route("/api/player-app", put(player_app::upload))
         .layer(DefaultBodyLimit::disable());
 
     let api = Router::new()
@@ -176,6 +184,10 @@ pub fn router(app: Ctx) -> Router {
         .route("/api/overview", get(settings::overview))
         .route("/api/settings", get(settings::show).put(settings::update))
         .route("/api/settings/alert-test", post(settings::test_alert))
+        .route(
+            "/api/player-app",
+            get(player_app::show).delete(player_app::remove),
+        )
         .route("/api/media", get(media::list))
         .route(
             "/api/media/{id}",
@@ -224,6 +236,7 @@ pub fn router(app: Ctx) -> Router {
         .route("/api/device/pairing/poll", post(device_api::pair_poll))
         .route("/api/device/manifest", get(device_api::manifest))
         .route("/api/device/media/{id}", get(device_api::media))
+        .route("/api/device/app", get(player_app::download))
         .route("/api/device/status", post(device_api::status))
         .route(
             "/api/{*rest}",

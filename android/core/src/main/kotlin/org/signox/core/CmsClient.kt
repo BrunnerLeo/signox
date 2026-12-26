@@ -126,8 +126,15 @@ class CmsClient(val baseUrl: String, private val pin: String? = null) {
      * Streams a file from [offset]. [use] receives the position at which the
      * stream really starts, which is 0 if the server ignored the range.
      */
-    fun download(token: String, mediaId: Long, offset: Long, use: (Long, InputStream) -> Unit) {
-        val c = open("/api/device/media/$mediaId", token)
+    fun download(token: String, mediaId: Long, offset: Long, use: (Long, InputStream) -> Unit) =
+        stream("/api/device/media/$mediaId", token, offset, use)
+
+    /** The build of the app that the manifest offers, like [download]. */
+    fun downloadApp(token: String, offset: Long, use: (Long, InputStream) -> Unit) =
+        stream("/api/device/app", token, offset, use)
+
+    private fun stream(path: String, token: String, offset: Long, use: (Long, InputStream) -> Unit) {
+        val c = open(path, token)
         c.setRequestProperty("Accept-Encoding", "identity")
         if (offset > 0) c.setRequestProperty("Range", "bytes=$offset-")
         var complete = false

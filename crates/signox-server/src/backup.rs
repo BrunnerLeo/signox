@@ -1,7 +1,7 @@
 //! Consistent backups of a running server, and restoration.
 //!
-//! A backup is a directory with `signox.db`, `media/` and `thumbs/`. Media are
-//! verified against their SHA-256 both when written and before a restore.
+//! A backup is a directory with `signox.db`, `media/`, `thumbs/` and `app/`.
+//! Media are verified against their SHA-256 both when written and before a restore.
 
 use std::{
     fs, io,
@@ -80,7 +80,39 @@ fn copy_all(from: &Path, to: &Path) -> Outcome<usize> {
             fs::copy(&source, &target).map_err(at(&target))?;
         }
     }
+    if let Some(sha256) = player_app(&to.join("signox.db"))? {
+        let name = format!("{sha256}.apk");
+        let dir = to.join("app");
+        fs::create_dir_all(&dir).map_err(at(&dir))?;
+        let source = from.join("app").join(&name);
+        if copy_hashed(&source, &dir.join(&name))? != sha256 {
+            return Err(format!("{} is damaged", source.display()));
+        }
+    }
     Ok(list.len())
+}
+
+/// The hash of the APK for the players, if one is stored.
+fn player_app(db: &Path) -> Outcome<Option<String>> {
+    let hash: Option<String> = Connection::open(db)
+        .and_then(|c| {
+            c.query_row(
+                "SELECT json_extract(value, '$.sha256') FROM settings WHERE key = 'player_app'",
+                [],
+                |r| r.get(0),
+            )
+            .or_else(|e| match e {
+                rusqlite::Error::QueryReturnedNoRows => Ok(None),
+                e => Err(e),
+            })
+        })
+        .map_err(at(db))?;
+    match hash {
+        Some(h) if h.len() != 64 || !h.bytes().all(|b| b.is_ascii_hexdigit()) => {
+            Err(format!("{} contains invalid file names", db.display()))
+        }
+        hash => Ok(hash),
+    }
 }
 
 /// Writes a backup into a new directory. The server may be running.
@@ -137,12 +169,13 @@ pub fn restore(data_dir: &Path, backup: &Path, replace: bool) -> Outcome<usize> 
     fs::copy(&source_db, staging.join("signox.db")).map_err(at(&source_db))?;
     let count = copy_all(backup, &staging)?;
 
-    const ENTRIES: [&str; 5] = [
+    const ENTRIES: [&str; 6] = [
         "signox.db",
         "signox.db-wal",
         "signox.db-shm",
         "media",
         "thumbs",
+        "app",
     ];
     if exists {
         let aside = data_dir.join(format!("before-restore-{}", crate::util::now_ms()));
@@ -155,7 +188,7 @@ pub fn restore(data_dir: &Path, backup: &Path, replace: bool) -> Outcome<usize> 
         }
     } else {
         // Left over from an earlier start without data; only empty ones go.
-        for name in ["media", "thumbs"] {
+        for name in ["media", "thumbs", "app"] {
             let _ = fs::remove_dir(data_dir.join(name));
         }
     }

@@ -5,7 +5,9 @@ import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
+import org.json.JSONObject
 import org.junit.After
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -222,6 +224,42 @@ class LimitsTest : EndToEnd() {
         cms.pair((player.agent.phase as Phase.Pairing).code!!)
         await("content again") { player.playing().isNotEmpty() }
         assertNotEquals(old, player.state.connection!!.token)
+    }
+
+    @Test
+    fun `the app that the CMS offers is fetched, verified and handed over once`() {
+        val network = Network(cms.port).closing()
+        val player = player()
+        val id = player.pairWith(cms, network.url)
+        val app = { JSONObject(cms.call("GET", "/api/player-app")) }
+        val apk = "PK\u0003\u0004 AndroidManifest.xml classes.dex ".toByteArray() + ByteArray(400_000) { (it % 251).toByte() }
+
+        // The connection breaks in the middle; the download continues.
+        network.cutAfter = 150_000
+        val sha = cms.offerApp(apk)
+        await("the app is handed over") { player.installs.size == 1 }
+        assertArrayEquals(apk, player.installs[0])
+        assertEquals(0, app().getInt("installed"))
+
+        // The new build runs and says so; the file is no longer needed.
+        player.installedApp = sha
+        network.cutAfter = Long.MAX_VALUE
+        player.agent.wake()
+        await("the CMS knows the build") { app().getInt("installed") == 1 }
+        await("the file is deleted") { File(playerDir, "update").list().orEmpty().isEmpty() }
+
+        // A build that Android refuses is reported and not tried again.
+        var attempts = 0
+        player.install = {
+            attempts++
+            throw java.io.IOException("it is older than the installed version")
+        }
+        cms.offerApp(apk + 1)
+        await("the reason reaches the CMS") { "it is older than the installed version" in cms.call("GET", "/api/devices/$id/events") }
+        cms.default(cms.playlist("Loop", cms.upload(fixture("red-2s.mp4"))))
+        await("content still arrives") { player.playing() == listOf("red-2s.mp4") }
+        assertEquals(1, attempts)
+        assertEquals(1, player.installs.size)
     }
 
     @Test
