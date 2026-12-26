@@ -51,7 +51,7 @@ Details, HTTPS, backups and the APK: [docs/installation.md](docs/installation.md
 | [Security policy](SECURITY.md) | Reporting a vulnerability in private |
 | [Changelog](CHANGELOG.md) | Changes per version |
 | [AGENTS.md](AGENTS.md) | Working on the code |
-| [BENCHMARK_REPORT.md](BENCHMARK_REPORT.md) | What was built, tested and not tested |
+| [Benchmark report](docs/benchmark-report.md) | What was built, tested and not tested in the first version |
 
 ## License
 

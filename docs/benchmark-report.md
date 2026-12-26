@@ -136,7 +136,7 @@ No reproducible bug is open. Known risks:
 
 ## Measured RAM and CPU
 
-Details, conditions and method: [docs/performance.md](docs/performance.md). The
+Details, conditions and method: [docs/performance.md](performance.md). The
 machine was busy with system tasks during the measurement.
 
 | CMS (macOS, Apple M2) | Value |
@@ -174,12 +174,12 @@ docker compose logs cms        # shows the setup code
 ```
 
 Then open `http://<server>:8080`. HTTPS, backups, operation without Docker and
-the player: [docs/installation.md](docs/installation.md).
+the player: [docs/installation.md](installation.md).
 
 ## Security findings
 
 No independent audit took place. Protections and all limitations:
-[docs/security.md](docs/security.md).
+[docs/security.md](security.md).
 
 - Fixed: the development tool `@preact/preset-vite` depended on packages with
   published vulnerabilities, up to severity high. It was removed; it never was
@@ -188,8 +188,10 @@ No independent audit took place. Protections and all limitations:
   readable. Use HTTPS outside a trusted network.
 - Open by design: whoever can use the display's remote control can open the menu
   of the player.
-- Rust dependencies were not checked against an advisory database, as
-  `cargo audit` was not installed.
+- The Rust and Android dependencies were checked once against the OSV
+  database on 26 December 2026. One finding in Guava, not reachable in the
+  app, was closed by an update. Nothing repeats this check automatically until
+  Dependabot alerts are switched on in the published repository.
 - The release key was created on the build machine and is ignored by Git
   (`android/keystore`). Keep a copy: updates need the same key.
 
@@ -205,4 +207,4 @@ No independent audit took place. Protections and all limitations:
 5. Store the release key safely.
 6. Watch the health check and the state of the displays; the CMS sends no
    notifications.
-7. Run `cargo audit`, `cargo clippy` and `npm audit` regularly, ideally in CI.
+7. Switch on Dependabot alerts, and run `cargo clippy` regularly.

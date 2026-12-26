@@ -14,4 +14,4 @@ First version.
   resumed and verified downloads, automatic start, portrait and landscape
 - Container image definition and Compose files
 
-Not yet tested on real displays; see [BENCHMARK_REPORT.md](BENCHMARK_REPORT.md).
+Not yet tested on real displays; see [the report](docs/benchmark-report.md).
