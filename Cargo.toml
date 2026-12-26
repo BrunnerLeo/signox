@@ -10,6 +10,11 @@ license = "MIT"
 [workspace.lints.rust]
 unsafe_code = "forbid"
 
+# Parallel integration tests exercise real logins. Optimize the memory-hard
+# hash in development too, keeping the production parameters in every build.
+[profile.dev.package.argon2]
+opt-level = 3
+
 [profile.release]
 opt-level = 3
 lto = "fat"
