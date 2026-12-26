@@ -118,7 +118,7 @@ class CmsClient(val baseUrl: String, private val pin: String? = null) {
             val revision = c.getHeaderField("ETag")?.trim('"') ?: throw IOException("The server sent no revision")
             val text = c.inputStream.use { it.readNBytesCompat(MAX_JSON).decodeToString() }
             try {
-                Manifest.parse(revision, text)
+                Manifest.parse(revision, text, requireComplete = true)
             } catch (e: JSONException) {
                 throw IOException("The server sent unreadable content", e)
             }

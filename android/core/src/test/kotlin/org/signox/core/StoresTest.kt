@@ -1,8 +1,10 @@
 package org.signox.core
 
+import com.sun.net.httpserver.HttpServer
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.IOException
+import java.net.InetSocketAddress
 import java.security.MessageDigest
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.FutureTask
@@ -207,6 +209,53 @@ class StoresTest {
         assertEquals("secret", again.connection?.token)
         again.position = null
         assertNull(again.position)
+    }
+
+    @Test
+    fun `an incomplete manifest cannot become pending after a restart`() {
+        val folder = temp.newFolder("old-player")
+        val state = StateStore(folder)
+        // Earlier players could persist an update that referenced a missing
+        // clip. Recover usable active items but never promote a partial list.
+        state.active = Manifest.parse("active", MANIFEST)
+        state.pending = Manifest.parse("pending", MANIFEST)
+        val restarted = StateStore(folder)
+        assertEquals(7L, restarted.active!!.playlists[1]!!.items.single().mediaId)
+        assertNull(restarted.pending)
+    }
+
+    @Test
+    fun `a response with dangling references or duplicate ids cannot displace a working program`() {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val complete = JSONObject(MANIFEST).apply {
+            getJSONArray("playlists").getJSONObject(0).getJSONArray("items").remove(1)
+        }.toString()
+        val cases = listOf(
+            MANIFEST,
+            JSONObject(complete).put("default_playlist", 4).toString(),
+            JSONObject(complete).apply {
+                getJSONArray("schedules").getJSONObject(1).put("playlist_id", 9)
+            }.toString(),
+            JSONObject(complete).apply { getJSONArray("media").apply { put(get(0)) } }.toString(),
+            JSONObject(complete).apply { getJSONArray("playlists").apply { put(get(0)) } }.toString(),
+        )
+        val replies = (cases + complete).iterator()
+        server.createContext("/api/device/manifest") { exchange ->
+            val response = replies.next().encodeToByteArray()
+            exchange.responseHeaders.set("ETag", "\"replacement\"")
+            exchange.sendResponseHeaders(200, response.size.toLong())
+            exchange.responseBody.use { it.write(response) }
+        }
+        server.start()
+        try {
+            val client = CmsClient("http://127.0.0.1:${server.address.port}")
+            repeat(cases.size) {
+                assertThrows(IOException::class.java) { client.manifest("test", "working", 0) }
+            }
+            assertEquals("replacement", client.manifest("test", "working", 0)?.revision)
+        } finally {
+            server.stop(0)
+        }
     }
 
     @Test

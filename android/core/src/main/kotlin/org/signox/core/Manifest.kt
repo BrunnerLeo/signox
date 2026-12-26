@@ -35,11 +35,13 @@ class Manifest(
     companion object {
         private val SHA256 = Regex("[0-9a-f]{64}")
 
-        /** Throws [JSONException] if the content cannot be used. */
-        fun parse(revision: String, json: String): Manifest {
+        /** Old active caches may still have usable clips despite missing
+         * references. An incoming or pending replacement must be complete. */
+        fun parse(revision: String, json: String, requireComplete: Boolean = false): Manifest {
             val root = JSONObject(json)
             val device = root.getJSONObject("device")
-            val media = root.getJSONArray("media").objects().map { m ->
+            val files = root.getJSONArray("media")
+            val media = files.objects().map { m ->
                 // The hash becomes a file name, so accept nothing else.
                 val sha256 = m.getString("sha256")
                 if (!SHA256.matches(sha256)) throw JSONException("invalid media hash")
@@ -50,12 +52,26 @@ class Manifest(
                     m.getString("mime"), size, sha256,
                 )
             }.associateBy { it.id }
-            val playlists = root.getJSONArray("playlists").objects().map { p ->
+            val lists = root.getJSONArray("playlists")
+            val playlists = lists.objects().map { p ->
                 val items = p.getJSONArray("items").objects().map { i ->
-                    Item(i.getLong("media_id"), i.longOrNull("duration_ms"), i.optString("fit") == "cover")
+                    val id = i.getLong("media_id")
+                    if (requireComplete && id !in media) throw JSONException("missing media reference")
+                    Item(id, i.longOrNull("duration_ms"), i.optString("fit") == "cover")
                 }.filter { it.mediaId in media }
                 Playlist(p.getLong("id"), p.getString("name"), items)
             }.associateBy { it.id }
+            val defaultPlaylist = root.longOrNull("default_playlist")
+            // Ignore schedules introduced by newer player protocols.
+            val schedules = root.getJSONArray("schedules").objects().mapNotNull(Schedule::parse)
+            if (requireComplete) {
+                if (media.size != files.length() || playlists.size != lists.length()) {
+                    throw JSONException("duplicate media or playlist id")
+                }
+                if ((defaultPlaylist != null && defaultPlaylist !in playlists) ||
+                    schedules.any { it.playlistId !in playlists }
+                ) throw JSONException("missing playlist reference")
+            }
             return Manifest(
                 revision = revision,
                 json = json,
@@ -69,11 +85,9 @@ class Manifest(
                 rotation = device.optInt("rotation").takeIf { it in setOf(90, 180, 270) } ?: 0,
                 volume = device.optInt("volume", 100).coerceIn(0, 100),
                 menuPin = device.stringOrNull("menu_pin")?.takeIf { it.isNotEmpty() },
-                defaultPlaylist = root.longOrNull("default_playlist"),
+                defaultPlaylist = defaultPlaylist,
                 playlists = playlists,
-                // One schedule that this version does not understand must not
-                // take the others down.
-                schedules = root.getJSONArray("schedules").objects().mapNotNull(Schedule::parse),
+                schedules = schedules,
                 media = media,
                 // An offer that cannot be used must not take the content down.
                 app = root.optJSONObject("app")?.let { a ->

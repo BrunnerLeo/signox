@@ -81,6 +81,10 @@ minute, and any proxy can handle it, unlike WebSockets.
 **A manifest is complete.** It contains the playlists, schedules, settings and
 media list for one display, so the player needs nothing else to run on its own.
 It also defines what the display may download.
+New responses and pending updates with duplicate media or playlist IDs,
+missing files in the manifest or missing referenced playlists are rejected
+before activation. The player can still recover usable items from an older
+active cache and ignores schedules it cannot understand.
 
 **Schedules in local time, evaluated on the display.** Rules are wall-clock
 times in the display's timezone. Each evaluation yields the playlist and the

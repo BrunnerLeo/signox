@@ -68,7 +68,9 @@ class StateStore(private val dir: File) {
             field = value
         }
 
-    private fun manifest(name: String) = read(name) { Manifest.parse(it.getString("revision"), it.getString("content")) }
+    private fun manifest(name: String, requireComplete: Boolean) = read(name) {
+        Manifest.parse(it.getString("revision"), it.getString("content"), requireComplete)
+    }
 
     private fun write(name: String, manifest: Manifest?) = write(name, manifest?.let {
         JSONObject().put("revision", it.revision).put("content", it.json)
@@ -76,12 +78,12 @@ class StateStore(private val dir: File) {
 
     /** Content that is completely stored and in use. */
     var active: Manifest?
-        get() = manifest("active.json")
+        get() = manifest("active.json", requireComplete = false)
         set(value) = write("active.json", value)
 
     /** Newer content whose files are still being downloaded. */
     var pending: Manifest?
-        get() = manifest("pending.json")
+        get() = manifest("pending.json", requireComplete = true)
         set(value) = write("pending.json", value)
 
     var position: Position?
