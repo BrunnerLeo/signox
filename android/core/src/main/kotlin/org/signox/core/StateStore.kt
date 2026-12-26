@@ -3,6 +3,7 @@ package org.signox.core
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.nio.file.Files
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -59,7 +60,12 @@ class StateStore(private val dir: File) {
             Connection(server, it.stringOrNull("pin"), it.stringOrNull("token"), pairing)
         }
         @Synchronized set(value) {
-            write("connection.json", value?.let {
+            if (value == null) {
+                // A failed previous write can also contain a credential.
+                // Keep the committed one until the last removal succeeds.
+                Files.deleteIfExists(File(dir, "connection.json.new").toPath())
+                Files.deleteIfExists(File(dir, "connection.json").toPath())
+            } else write("connection.json", value.let {
                 JSONObject().put("server", it.server).put("pin", it.pin).put("token", it.token)
                     .put("pairing", it.pairing?.let { offer ->
                         JSONObject().put("code", offer.code).put("secret", offer.secret).put("expires_in_ms", offer.expiresInMs)
@@ -67,6 +73,9 @@ class StateStore(private val dir: File) {
             })
             field = value
         }
+
+    /** A damaged or unreadable file is not evidence that the user signed out. */
+    internal val connectionRemoved get() = Files.notExists(File(dir, "connection.json").toPath())
 
     private fun manifest(name: String, requireComplete: Boolean) = read(name) {
         Manifest.parse(it.getString("revision"), it.getString("content"), requireComplete)

@@ -161,6 +161,10 @@ events. A fresh connection has neither a token nor a pending offer. If the
 process ends after saving it, startup completes cleanup before the next
 pairing. File checks and position saves carry a pairing number so work
 that finishes after a reset cannot update another display's state.
+The same ordering applies to a manual disconnect. If removing a credential
+fails, the operator can retry from the menu. Startup distinguishes a removed
+credential from an unreadable one. In the latter case the old program stays
+on disk and cannot play until the credential is readable again.
 
 **Playback.** ExoPlayer loops the current playlist and prepares the next clip
 in advance. A `SurfaceView` lets the display show decoded frames directly.

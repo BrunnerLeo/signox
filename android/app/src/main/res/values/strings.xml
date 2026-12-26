@@ -38,5 +38,6 @@
     <string name="menu_home_off">Stop offering Signox as home app</string>
     <string name="menu_server">Change server</string>
     <string name="menu_server_confirm">Change server and delete content?</string>
+    <string name="menu_server_failed">Could not remove the saved connection. Check device storage and try again.</string>
     <string name="menu_exit">Close Signox</string>
 </resources>

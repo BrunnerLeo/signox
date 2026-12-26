@@ -484,9 +484,23 @@ class MainActivity : Activity() {
             if (button.text != getString(R.string.menu_server_confirm)) {
                 button.setText(R.string.menu_server_confirm)
             } else {
+                button.isEnabled = false
                 app.io.execute {
-                    app.agent.disconnect()
-                    handler.post(::closeMenu)
+                    val removed = try {
+                        app.agent.disconnect()
+                        true
+                    } catch (_: IOException) {
+                        false
+                    }
+                    runOnUiThread {
+                        if (isFinishing || isDestroyed) return@runOnUiThread
+                        button.isEnabled = true
+                        if (removed) closeMenu()
+                        else {
+                            findViewById<TextView>(R.id.info).setText(R.string.menu_server_failed)
+                            button.requestFocus()
+                        }
+                    }
                 }
             }
         }

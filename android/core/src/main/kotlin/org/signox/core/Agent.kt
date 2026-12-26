@@ -141,8 +141,15 @@ class Agent(
         // A newly saved server has neither a token nor a pending offer.
         // Finish a change interrupted before cleanup, before the screen,
         // pairing loop or event reporter can use the previous server's data.
-        state.connection?.let {
-            if (it.token == null && it.pairing == null) forget()
+        val saved = state.connection
+        if (saved == null && !state.connectionRemoved) {
+            // Until the credential is readable again, neither expose the
+            // old program nor destroy files we may still need for recovery.
+            active = null
+            pending = null
+            events.clear()
+        } else if (saved?.token == null && saved?.pairing == null) {
+            forget()
         }
     }
 
@@ -184,9 +191,8 @@ class Agent(
             synchronized(content) {
                 // Commit the new server before discarding anything. If the
                 // disk write fails, the previous offline program stays usable.
-                if (connection != null) state.connection = connection
+                state.connection = connection
                 forget()
-                if (connection == null) state.connection = null
                 unpairedToSave = null
                 phase = if (connection == null) Phase.NeedsServer else Phase.Pairing(null, null)
             }

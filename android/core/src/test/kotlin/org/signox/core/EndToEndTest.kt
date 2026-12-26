@@ -251,6 +251,63 @@ class InterruptionTest : EndToEnd() {
 
 class LimitsTest : EndToEnd() {
     @Test
+    fun `a failed credential removal leaves the old program available for retry`() {
+        cms.default(cms.playlist("Loop", cms.upload(fixture("red-2s.mp4"))))
+        val player = player()
+        player.pairWith(cms)
+        await("content") { player.playing().isNotEmpty() }
+        player.agent.stop()
+        val old = player.state.connection
+        val blocked = File(playerDir, "state/connection.json.new")
+        assertTrue(blocked.mkdir())
+        val entry = File(blocked, "unrelated").apply { writeText("keep") }
+        assertThrows(java.io.IOException::class.java) { player.agent.disconnect() }
+        assertEquals(old, player.state.connection)
+        assertEquals(old, StateStore(File(playerDir, "state")).connection)
+        assertEquals(listOf("red-2s.mp4"), player.playing())
+        assertEquals("keep", entry.readText())
+        assertTrue(entry.delete() && blocked.delete())
+        blocked.writeText("interrupted credential write")
+        player.agent.disconnect()
+        assertFalse(blocked.exists())
+        assertNull(player.state.connection)
+        assertTrue(player.playing().isEmpty())
+    }
+
+    @Test
+    fun `a restart after credential removal finishes an interrupted disconnect`() {
+        cms.default(cms.playlist("Loop", cms.upload(fixture("red-2s.mp4"))))
+        val player = player()
+        player.pairWith(cms)
+        await("content") { player.playing().isNotEmpty() }
+        player.agent.stop()
+        player.agent.event("playback", "previous display")
+        player.state.connection = null
+        val restarted = player()
+        assertNull(restarted.agent.active)
+        assertNull(restarted.state.active)
+        assertEquals(0L, restarted.store.usedBytes())
+        assertTrue(restarted.state.events.isEmpty())
+    }
+
+    @Test
+    fun `damaged credentials hide the previous program without destroying its cache`() {
+        cms.default(cms.playlist("Loop", cms.upload(fixture("red-2s.mp4"))))
+        val player = player()
+        player.pairWith(cms)
+        await("content") { player.playing().isNotEmpty() }
+        player.agent.stop()
+        val credential = File(playerDir, "state/connection.json")
+        val saved = credential.readBytes()
+        credential.writeText("interrupted")
+        val blocked = player()
+        assertNull(blocked.agent.active)
+        assertTrue(blocked.store.usedBytes() > 0)
+        credential.writeBytes(saved)
+        assertEquals(listOf("red-2s.mp4"), player().playing())
+    }
+
+    @Test
     fun `a different server never inherits the previous sync error or progress`() {
         val network = Network(cms.port).closing()
         val player = player()

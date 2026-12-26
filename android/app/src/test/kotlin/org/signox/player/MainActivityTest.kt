@@ -401,6 +401,27 @@ class MainActivityTest {
     }
 
     @Test
+    @Config(sdk = [34])
+    fun `an incomplete disconnect stays in the menu and can be retried`() {
+        store("poster.png")
+        launch()
+        val blocked = File(app.noBackupFilesDir, "state/connection.json.new")
+        assertTrue(blocked.mkdir())
+        val entry = File(blocked, "entry").apply { writeText("keep") }
+        activity.onKeyDown(android.view.KeyEvent.KEYCODE_MENU, android.view.KeyEvent(0, android.view.KeyEvent.KEYCODE_MENU))
+        view(R.id.server).performClick()
+        view(R.id.server).performClick()
+        await("storage error in the menu") { "storage" in text(R.id.info) }
+        assertTrue(visible(R.id.menu))
+        assertTrue(app.state.connection != null)
+        assertTrue(app.agent.active != null)
+        assertTrue(entry.delete() && blocked.delete())
+        view(R.id.server).performClick()
+        await("back to setup") { visible(R.id.address) }
+        assertNull(app.state.connection)
+    }
+
+    @Test
     fun `changing the server needs two presses and deletes everything`() {
         store("poster.png")
         launch()
