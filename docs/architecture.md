@@ -159,11 +159,13 @@ the player discards its old program and unsent events. A fresh connection
 has neither a token nor a pending offer. If the process ends after saving
 it, startup completes cleanup before the next pairing.
 
-**Playback.** ExoPlayer loops the clips of the current playlist and prepares the
-next one in advance. Videos go to a `SurfaceView`, so the display hardware can
-show decoded frames without copying; only a rotated picture needs a
-`TextureView`. An update that does not affect the current playlist does not
-interrupt it.
+**Playback.** ExoPlayer loops the current playlist and prepares the next clip
+in advance. A `SurfaceView` lets the display show decoded frames directly.
+Rotated displays use a `TextureView`. When the first clip is a video, the
+player waits for Media3 to report a usable surface before starting the
+decoder. This avoids switching from a placeholder to the actual display
+during an offline restart. Images can start immediately. Changes elsewhere
+in the schedule leave the current playlist playing.
 
 **Errors.** A clip that fails is checked against its hash. A damaged file is
 deleted and downloaded again; an intact one is retried once and then left out

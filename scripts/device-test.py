@@ -170,11 +170,12 @@ class Cms:
             self.call("POST", "/api/playlists", body)["id"]
 
 
-def colours(seconds):
+def colours(seconds, turned=False):
     """Colours in their order, and how many of the pictures were black."""
     seen, black, count, start = [], 0, 0, time.monotonic()
     while time.monotonic() - start < seconds:
-        c = Screen().colour()
+        frame = Screen()
+        c = frame.quarter_turn_colour() if turned else frame.colour()
         count += 1
         black += c == "black"
         if not seen or seen[-1] != c:
@@ -338,6 +339,8 @@ def test(cms):
         else:
             until("the picture is straight again", lambda: (s := Screen()).colour(0.05) == "red" and
                   (s.width >= s.height or s.colour(0.85, 0.15) == "black"))
+        seen, black, sample = colours(4, turned=degrees == 90)
+        check(f"video stays visible at {degrees} degrees", seen == ["red"] and not black, sample)
 
     # Valid structure, damaged pictures: the CMS cannot notice this.
     data = bytearray(open(f"{ROOT}/testdata/media/blue-3s.mp4", "rb").read())

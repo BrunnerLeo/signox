@@ -46,6 +46,7 @@ class Playback(
     private var video: View? = null
     private var rotation = -1
     private var videoSize = VideoSize.UNKNOWN
+    private var waitingForSurface = false
 
     private val player: ExoPlayer = ExoPlayer.Builder(
         context,
@@ -88,6 +89,13 @@ class Playback(
                 fit()
             }
 
+            override fun onSurfaceSizeChanged(width: Int, height: Int) {
+                if (waitingForSurface && width > 0 && height > 0) {
+                    waitingForSurface = false
+                    player.prepare()
+                }
+            }
+
             // Without a decoder for a track, ExoPlayer plays the rest and stays
             // silent about it, which would leave the screen black.
             override fun onTracksChanged(tracks: Tracks) {
@@ -121,12 +129,19 @@ class Playback(
                 .apply { clip.durationMs?.let(::setImageDurationMs) }
                 .build()
         }
+        // A cached program can start before Android has attached the view.
+        // Preparing then moves a running decoder from a placeholder to the
+        // real surface. Some decoders keep returning black buffers afterwards.
+        val surface = player.surfaceSize
+        waitingForSurface = clips[index].media.isVideo && (surface.width <= 0 || surface.height <= 0)
+        if (waitingForSurface && player.playbackState != Player.STATE_IDLE) player.stop()
         player.setMediaItems(items, index, positionMs)
-        player.prepare()
+        if (!waitingForSurface) player.prepare()
         player.play()
     }
 
     fun stop() {
+        waitingForSurface = false
         clips = emptyList()
         player.stop()
         player.clearMediaItems()
@@ -138,6 +153,7 @@ class Playback(
     }
 
     fun release() {
+        waitingForSurface = false
         clips = emptyList()
         player.release()
         hideImage()

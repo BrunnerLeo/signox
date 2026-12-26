@@ -55,3 +55,8 @@ class Frame:
                 return "green"
             y = landscape
         return classify(self.at(x, y))
+
+    def quarter_turn_colour(self):
+        """The same sample band on a 16:9 video turned clockwise 90 degrees."""
+        width = min(1, self.height * 9 / (self.width * 16))
+        return self.colour(0.5 + 0.34 * width, 0.5)

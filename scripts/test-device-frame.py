@@ -12,10 +12,11 @@ from zipfile import ZipFile
 from device_frame import Frame, classify
 
 
-def screen(width, height, rgb, start=0, stop=1):
+def screen(width, height, rgb, start=0, stop=1, *, vertical=False):
     raw = struct.pack("<IIII", width, height, 1, 1)
-    raw += b"".join(bytes((*rgb, 255) if start <= y / height < stop else (0, 0, 0, 255)) * width
-                    for y in range(height))
+    size = width if vertical else height
+    pixels = [bytes((*rgb, 255) if start <= i / size < stop else (0, 0, 0, 255)) for i in range(size)]
+    raw += b"".join(pixels) * height if vertical else b"".join(pixel * width for pixel in pixels)
     return gzip.compress(raw)
 
 
@@ -58,6 +59,17 @@ class Capture(unittest.TestCase):
         self.assertEqual(Frame(Mock(return_value=screen(160, 90, (200, 30, 30)))).colour(), "red")
         with self.assertRaises(RuntimeError):
             Frame(Mock(return_value=b""))
+
+    def test_quarter_turn_uses_the_coloured_band_with_and_without_side_bars(self):
+        for width, height in ((160, 90), (90, 160), (120, 120)):
+            with self.subTest(width=width, height=height):
+                fraction = min(width, height * 9 / 16) / width
+                # Only the band just inside the right edge of the turned
+                # video is red. Its centre may be covered by the moving square.
+                data = screen(width, height, (200, 30, 30), 0.5 + 0.27 * fraction,
+                              0.5 + 0.38 * fraction, vertical=True)
+                frame = Frame(Mock(return_value=data))
+                self.assertEqual(frame.quarter_turn_colour(), "red")
 
 
 if __name__ == "__main__":
