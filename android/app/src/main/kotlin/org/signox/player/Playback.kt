@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.Gravity
 import android.view.SurfaceView
 import android.view.TextureView
@@ -46,7 +47,7 @@ class Playback(
     private var video: View? = null
     private var rotation = -1
     private var videoSize = VideoSize.UNKNOWN
-    private var waitingForSurface = false
+    private var waitingSince: Long? = null
 
     private val player: ExoPlayer = ExoPlayer.Builder(
         context,
@@ -80,7 +81,10 @@ class Playback(
         })
         player.addListener(object : Player.Listener {
             override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
-                current?.let(onClip)
+                current?.let { clip ->
+                    if (clip.media.isVideo && !hasSurface && waitingSince == null) waitForSurface()
+                    onClip(clip)
+                }
                 fit()
             }
 
@@ -90,8 +94,8 @@ class Playback(
             }
 
             override fun onSurfaceSizeChanged(width: Int, height: Int) {
-                if (waitingForSurface && width > 0 && height > 0) {
-                    waitingForSurface = false
+                if (waitingSince != null && width > 0 && height > 0) {
+                    waitingSince = null
                     player.prepare()
                 }
             }
@@ -106,7 +110,10 @@ class Playback(
                 }
             }
 
-            override fun onRenderedFirstFrame() = hideImage()
+            override fun onRenderedFirstFrame() {
+                hideImage()
+                current?.let(onClip)
+            }
 
             override fun onPlayerError(error: PlaybackException) = fail(error.errorCodeName)
         })
@@ -119,6 +126,15 @@ class Playback(
     val current: Clip? get() = clips.getOrNull(player.currentMediaItemIndex)
     val index: Int get() = player.currentMediaItemIndex
     val positionMs: Long get() = player.currentPosition
+    val started: Boolean get() = player.playbackState != Player.STATE_IDLE
+    private val hasSurface get() = player.surfaceSize.let { it.width > 0 && it.height > 0 }
+
+    private fun waitForSurface() {
+        waitingSince = SystemClock.elapsedRealtime()
+        watched = null
+        // stop() keeps the current item and position for prepare().
+        if (started) player.stop()
+    }
 
     fun play(clips: List<Clip>, index: Int, positionMs: Long) {
         this.clips = clips
@@ -132,16 +148,16 @@ class Playback(
         // A cached program can start before Android has attached the view.
         // Preparing then moves a running decoder from a placeholder to the
         // real surface. Some decoders keep returning black buffers afterwards.
-        val surface = player.surfaceSize
-        waitingForSurface = clips[index].media.isVideo && (surface.width <= 0 || surface.height <= 0)
-        if (waitingForSurface && player.playbackState != Player.STATE_IDLE) player.stop()
+        watched = null
+        waitingSince = null
+        if (clips[index].media.isVideo && !hasSurface) waitForSurface()
         player.setMediaItems(items, index, positionMs)
-        if (!waitingForSurface) player.prepare()
+        if (waitingSince == null) player.prepare()
         player.play()
     }
 
     fun stop() {
-        waitingForSurface = false
+        waitingSince = null
         clips = emptyList()
         player.stop()
         player.clearMediaItems()
@@ -153,7 +169,7 @@ class Playback(
     }
 
     fun release() {
-        waitingForSurface = false
+        waitingSince = null
         clips = emptyList()
         player.release()
         hideImage()
@@ -167,6 +183,14 @@ class Playback(
     /** Turns the picture clockwise by 0, 90, 180 or 270 degrees. */
     fun setRotation(degrees: Int) {
         if (degrees == rotation) return
+        val parent = stage.parent as View
+        if (degrees != 0 && rotation > 0) {
+            // A TextureView can stay attached across two rotated layouts.
+            rotation = degrees
+            layoutStage(parent.width, parent.height)
+            return
+        }
+        if (current?.media?.isVideo == true && started) waitForSurface()
         rotation = degrees
         video?.let(stage::removeView)
         // SurfaceView lets the display hardware show frames directly, which
@@ -177,7 +201,6 @@ class Playback(
             TextureView(context).also(player::setVideoTextureView)
         }
         stage.addView(video, 0, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT, Gravity.CENTER))
-        val parent = stage.parent as View
         layoutStage(parent.width, parent.height)
     }
 
@@ -233,6 +256,13 @@ class Playback(
 
     /** Call regularly. Some decoders stop without reporting an error. */
     fun watch(nowMs: Long) {
+        waitingSince?.let { start ->
+            if (nowMs - start >= STUCK_MS) {
+                waitingSince = null
+                fail("The display did not provide a video surface")
+            }
+            return
+        }
         if (clips.isEmpty() || player.playbackState == Player.STATE_IDLE) {
             watched = null
             return

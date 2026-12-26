@@ -218,9 +218,11 @@ class MainActivity : Activity() {
         val state = when {
             s == null || !s.expected -> "idle"
             s.clips.isEmpty() -> "error"
+            playback?.started != true -> "idle"
             else -> "playing"
         }
-        app.agent.playbackChanged(PlaybackState(state, s?.playlistId, s?.scheduleId, playback?.current?.media?.id), playbackPairing)
+        val mediaId = if (state == "playing") playback?.current?.media?.id else null
+        app.agent.playbackChanged(PlaybackState(state, s?.playlistId, s?.scheduleId, mediaId), playbackPairing)
     }
 
     private fun clipStarted(clip: Clip) {

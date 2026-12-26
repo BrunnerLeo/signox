@@ -167,7 +167,10 @@ in advance. A `SurfaceView` lets the display show decoded frames directly.
 Rotated displays use a `TextureView`. When the first clip is a video, the
 player waits for Media3 to report a usable surface before starting the
 decoder. This avoids switching from a placeholder to the actual display
-during an offline restart. Images can start immediately. Changes elsewhere
+during an offline restart. A change between surface types stops the decoder
+and resumes the same item and position on the new surface. The player
+reports idle while waiting and invokes normal clip recovery after 15 seconds
+without a usable surface. Images can start immediately. Changes elsewhere
 in the schedule leave the current playlist playing.
 
 **Errors.** A clip that fails is checked against its hash. A damaged file is
