@@ -4,7 +4,7 @@ name: signox
 services:
   cms:
     build: .
-    image: signox/cms:0.1.0
+    image: signox/cms:0.2.0
     restart: unless-stopped
     ports:
       - "${SIGNOX_BIND:-0.0.0.0}:${SIGNOX_PORT:-8080}:8080"

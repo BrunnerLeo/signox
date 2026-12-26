@@ -20,7 +20,7 @@ The pictures show demo content.
 
 ## Status
 
-Version 0.1.0 is the first version. The player is tested in an Android TV 14
+Version 0.2.0 is a local release candidate. The player has run in an Android TV 14
 emulator, **not yet on real displays**, and the container image has not been
 built yet. Video conversion has not run with a real ffmpeg. Try it on your own hardware before you rely on it, and
 [report what you find](CONTRIBUTING.md).
