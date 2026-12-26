@@ -43,9 +43,11 @@ class Manifest(
                 // The hash becomes a file name, so accept nothing else.
                 val sha256 = m.getString("sha256")
                 if (!SHA256.matches(sha256)) throw JSONException("invalid media hash")
+                val size = m.getLong("size")
+                if (size <= 0) throw JSONException("invalid media size")
                 Media(
                     m.getLong("id"), m.getString("name"), m.getString("kind") == "video",
-                    m.getString("mime"), m.getLong("size"), sha256,
+                    m.getString("mime"), size, sha256,
                 )
             }.associateBy { it.id }
             val playlists = root.getJSONArray("playlists").objects().map { p ->

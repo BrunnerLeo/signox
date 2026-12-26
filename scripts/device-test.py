@@ -184,13 +184,14 @@ def measure(minutes):
     check("the same process played all the time", sh(f"pidof {APP}") == pid)
 
 
-def update(cms, apk):
-    """The CMS offers a newer build and the display installs it by itself."""
+def update(cms, apk, device):
+    """Test a single-display offer and promote the installed build."""
     version = lambda: re.search(r"versionCode=(\d+)", sh(f"dumpsys package {APP}")).group(1)
     before = version()
     # On a real display a person allows this on the screen, once.
     sh(f"appops set {APP} REQUEST_INSTALL_PACKAGES allow")
-    cms.call("PUT", "/api/player-app?name=update.apk", open(apk, "rb").read())
+    offer = cms.call("PUT", f"/api/player-app?name=update.apk&pilot_device_id={device}", open(apk, "rb").read())
+    check("only the test display is targeted", offer["pilot_device_id"] == device and offer["displays"] == 1)
     asked = []
 
     def installed():
@@ -214,7 +215,10 @@ def update(cms, apk):
                 break
         return False
 
-    until("the display installs the app that the CMS offers", installed, 240)
+    if until("the display installs the app that the CMS offers", installed, 240):
+        promoted = cms.call("POST", "/api/player-app/promote", {"revision": offer["revision"]})
+        check("promoting the pilot keeps the verified APK",
+              promoted["pilot_device_id"] is None and promoted["sha256"] == offer["sha256"])
     check("the installed version is newer", int(version()) > int(before), f"{before} -> {version()}")
     check("questions that Android asked on the screen", True, ", ".join(asked) or "none")
 
@@ -250,7 +254,7 @@ def test(cms):
     cms.call("PUT", "/api/settings", {"timezone": "UTC", "default_playlist_id": loop})
     until("a video is on the screen", lambda: Screen().colour() in ("red", "blue"))
     if args.upgrade_from:
-        update(cms, args.apk)
+        update(cms, args.apk, device)
         until("the upgraded player keeps its playlist", lambda: Screen().colour() in ("red", "blue"), 90)
     shot("3-video")
     seen, black, count = colours(16)
@@ -354,7 +358,7 @@ def test(cms):
     check("no other crash happened", all("shell-induced" in m for m in crashes()), f"{len(crashes())} reported")
 
     if args.update_apk:
-        update(cms, args.update_apk)
+        update(cms, args.update_apk, device)
         until("the updated app plays", lambda: Screen().colour() == "green", 90)
 
     if args.video:

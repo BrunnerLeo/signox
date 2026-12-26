@@ -1,0 +1,18 @@
+Verified IPv6-only HTTP, authentication and health check
+Verified HTTPS, secure cookie, HSTS, password file, health-only port and bind conflict
+start                                         ok
+health check command                          ok
+dashboard is served                           ok
+management needs a login                      ok
+login                                         ok
+upload two videos                             ok
+create and assign a playlist                  ok
+pair a display                                ok
+manifest contains both videos                 ok
+download resumes and is identical             ok
+backup while running                          ok
+rotate only timestamped backups               ok
+verify backup before restore                  ok
+restart keeps the data                        ok
+restore brings back deleted content           ok
+All checks passed (native).

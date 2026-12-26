@@ -20,3 +20,4 @@ build/
 *.sb-*
 /.claude/
 /tls/
+/secrets/

@@ -18,17 +18,21 @@ displays by default or by schedule. No cloud service is involved.
 
 The pictures show demo content.
 
-## Status
+## Signox 0.2.0
 
-Version 0.2.0 is a local release candidate. The player has run in an Android TV 14
-emulator, **not yet on real displays**, and the container image has not been
-built yet. [Release checks](docs/release-0.2.0.md) cover the native CMS,
-player upgrades and video conversion. Try it on your own hardware and
-[report what you find](CONTRIBUTING.md).
+[Download the signed Android APK](https://github.com/BrunnerLeo/signox/releases/download/v0.2.0/signox-player-0.2.0-release.apk)
+· [Release notes and checksums](https://github.com/BrunnerLeo/signox/releases/tag/v0.2.0)
+
+Try a player update on one display before offering it to the whole fleet.
+Give each administrator a separate login, review recent changes and find
+unused media. Both Docker builds ran in Linux CI. Playback and upgrades ran
+on the Android TV 14 emulator. Check hardware decoding and automatic startup
+on your own displays before rolling out.
 
 ## Quick start
 
 ```sh
+test -d backups || sudo install -d -m 700 -o 10001 -g 10001 backups
 docker compose up -d --build
 docker compose logs cms        # shows the setup code
 ```
@@ -52,7 +56,7 @@ Details, HTTPS, backups and the APK: [docs/installation.md](docs/installation.md
 | [Security policy](SECURITY.md) | Reporting a vulnerability in private |
 | [Changelog](CHANGELOG.md) | Changes per version |
 | [AGENTS.md](AGENTS.md) | Working on the code |
-| [Benchmark report](docs/benchmark-report.md) | What was built, tested and not tested in the first version |
+| [Benchmark report](BENCHMARK_REPORT.md) | Release checks, measurements and outstanding tests |
 
 ## License
 

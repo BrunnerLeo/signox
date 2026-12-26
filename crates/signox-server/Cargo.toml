@@ -15,6 +15,8 @@ axum-server = { version = "0.9", features = ["tls-rustls-ring"] }
 getrandom = "0.4"
 hyper-util = { version = "0.1", default-features = false, features = ["tokio", "server-auto", "http1"] }
 imagesize = { version = "0.15", default-features = false, features = ["jpeg", "png", "webp"] }
+# Read APK directories without extracting ZIPs or pulling codecs into the CMS.
+rawzip = "0.5.3"
 rusqlite = { version = "0.44", features = ["bundled"] }
 rustix = { version = "1", features = ["fs"] }
 serde = { version = "1", features = ["derive"] }

@@ -8,7 +8,12 @@ import org.json.JSONException
 import org.json.JSONObject
 
 /** The connection to a CMS. [token] is null until the display is paired. */
-data class Connection(val server: String, val pin: String? = null, val token: String? = null)
+data class Connection(
+    val server: String,
+    val pin: String? = null,
+    val token: String? = null,
+    val pairing: PairingOffer? = null,
+)
 
 /** Where playback was, to continue there after a restart. */
 data class Position(val playlistId: Long, val index: Int, val mediaId: Long, val positionMs: Long)
@@ -45,10 +50,17 @@ class StateStore(private val dir: File) {
 
     var connection: Connection?
         get() = read("connection.json") {
-            Connection(it.getString("server"), it.stringOrNull("pin"), it.stringOrNull("token"))
+            val server = CmsClient.normalize(it.getString("server")) ?: throw JSONException("invalid server")
+            val pairing = it.optJSONObject("pairing")?.let { offer ->
+                PairingOffer(offer.getString("code"), offer.getString("secret"), offer.getLong("expires_in_ms"))
+            }
+            Connection(server, it.stringOrNull("pin"), it.stringOrNull("token"), pairing)
         }
         set(value) = write("connection.json", value?.let {
             JSONObject().put("server", it.server).put("pin", it.pin).put("token", it.token)
+                .put("pairing", it.pairing?.let { offer ->
+                    JSONObject().put("code", offer.code).put("secret", offer.secret).put("expires_in_ms", offer.expiresInMs)
+                })
         })
 
     private fun manifest(name: String) = read(name) { Manifest.parse(it.getString("revision"), it.getString("content")) }

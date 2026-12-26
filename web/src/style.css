@@ -260,10 +260,16 @@ form > .danger-zone > p { margin-bottom: 0.75rem; color: var(--soft); }
 
 /* ---- Library: pictures keep their own shape ---- */
 .drop.over { outline: 4px dashed var(--petrol); outline-offset: 0.75rem; }
+.media-filters { display: flex; gap: 0.6rem; align-items: center; flex-wrap: wrap; }
+.media-filters input[type=search] { flex: 2 1 17rem; min-width: 0; max-width: 34rem; }
+.media-filters select { flex: 1 1 8rem; min-width: 0; max-width: 12rem; }
+.media-filters label { display: flex; gap: 0.45rem; align-items: center; min-height: 2.75rem; cursor: pointer; }
+.media-count { display: flex; align-items: center; gap: 1rem; min-height: 3.75rem; margin-bottom: 0.6rem; }
+.uploads li, .media-grid strong { overflow-wrap: anywhere; }
 .media-grid { display: flex; flex-wrap: wrap; gap: 2rem 1.5rem; }
 .media-grid li { width: min-content; min-width: 9rem; }
 .media-grid button { display: block; padding: 0; font: inherit; color: inherit; text-align: left; background: none; border: 0; cursor: pointer; }
-.media-grid .thumb { width: auto; max-width: none; height: 10rem; margin-bottom: 0.6rem; }
+.media-grid .thumb { width: auto; max-width: min(28rem, calc(100vw - 3rem)); height: 10rem; object-fit: contain; margin-bottom: 0.6rem; }
 .media-grid span.thumb { width: 17.75rem; }
 .media-grid button > strong, .media-grid button > .quiet { display: block; line-height: 1.35; }
 .media-grid .quiet { font-size: 0.9375rem; }
@@ -280,6 +286,13 @@ progress { width: 10rem; height: 0.6rem; accent-color: var(--petrol); }
 .settings section > p { margin-bottom: 0.75rem; }
 .settings section > dl + p { margin: 0.75rem 0 0; }
 .settings .button { justify-self: start; }
+.accounts, .history { overflow-wrap: anywhere; }
+.accounts li, .history li { border-top: 1px solid var(--line); padding: 0.6rem 0; }
+.accounts li { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+.accounts li small, .history time { display: block; color: var(--soft); }
+.history li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 0 0.75rem; }
+.history time { grid-column: 1 / -1; font-size: 0.9375rem; }
+.history-nav { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 1rem; }
 
 /* ---- Sign in: a test card before the programme starts ---- */
 .signin { display: flex; flex-direction: column; min-height: 100vh; }
@@ -314,7 +327,7 @@ progress { width: 10rem; height: 0.6rem; accent-color: var(--petrol); }
   .bar { padding: 0.75rem 1.25rem 0; }
   .brand { display: none; }
   .title > p { flex-basis: 9rem; }
-  nav { flex: 1; flex-wrap: nowrap; justify-content: space-between; gap: 0.6rem; }
+  nav { flex: 1; min-width: 0; justify-content: space-between; gap: 0.6rem; }
   nav a { font-size: clamp(0.875rem, 4vw, 1.5rem); letter-spacing: -0.01em; padding: 0.6rem 0 0.2rem; }
   .page { padding: 1.25rem 1.25rem 4rem; }
   .guide > .axis, .axis.week { margin: 0; }
@@ -340,11 +353,20 @@ progress { width: 10rem; height: 0.6rem; accent-color: var(--petrol); }
   .settings h2 { grid-row: auto; margin-bottom: 1rem; }
   .settings section > :not(h2) { grid-column: 1; }
   .media-grid li { flex: 1 1 100%; }
+  .media-grid button { width: 100%; }
   .media-grid .thumb { height: auto; max-width: 100%; max-height: 16rem; }
   .media-grid span.thumb { width: 100%; height: 10rem; }
   .testcard { flex-basis: 24vh; }
   .steps-of-grey { flex: 0 0 2.5rem; }
   .signin .button { flex: 1 0 100%; margin-top: 0; }
+}
+@media (max-width: 23.5rem) {
+  .bar, .page { padding-inline: 0.75rem; }
+  .bar { padding-inline: 0.5rem; }
+  nav { column-gap: 0.25rem; }
+  nav a { min-height: 2.5rem; }
+  .dialog-body { padding-inline: 1rem; }
+  .media-filters select { padding-inline-start: 0.5rem; }
 }
 @media (prefers-reduced-motion: no-preference) {
   dialog[open] { animation: open 0.16s ease-out; }
@@ -356,6 +378,11 @@ progress { width: 10rem; height: 0.6rem; accent-color: var(--petrol); }
 }
 .settings section > .actions { margin-top: 1.25rem; }
 /* One small screen for each display: black once it runs the offered app. */
+.wrap, .update-targets li { overflow-wrap: anywhere; }
+.update-targets { margin-top: 0.8rem; }
+.update-targets summary { cursor: pointer; font-weight: 600; }
+.update-targets li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 0.8fr) auto; gap: 0.75rem; padding: 0.5rem 0; border-top: 1px solid var(--line); }
+.update-targets + .note { margin-top: 0.6rem; }
 .screens { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 0.4rem; }
 .screens i { width: 1.25rem; height: 0.75rem; border: 1px solid var(--edge); }
 .screens i.has { background: #000; border-color: #000; }

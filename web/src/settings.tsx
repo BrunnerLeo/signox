@@ -1,26 +1,28 @@
 import { useRef, useState } from "preact/hooks";
+import { Accounts } from "./accounts";
 import { api, type PlayerApp, type PlaylistSummary, type Settings } from "./api";
 import { ago, bytes } from "./format";
-import { Await, Button, Confirm, Field, toast, toastError, useLoad, useSubmit } from "./ui";
+import { Await, Button, Confirm, Dialog, Field, type Question, toast, toastError, useLoad, useSubmit } from "./ui";
 
 export const TIMEZONES = ["UTC", ...Intl.supportedValuesOf("timeZone").filter((z) => z !== "UTC")];
 
 export function SettingsPage({ username }: { username: string }) {
   const loaded = useLoad(async () => {
-    const [settings, playlists, overview, app] = await Promise.all([api.settings(), api.playlists(), api.overview(), api.playerApp()]);
-    return { settings, playlists, overview, app };
+    const [settings, playlists, overview] = await Promise.all([api.settings(), api.playlists(), api.overview()]);
+    return { settings, playlists, overview };
   });
-  const signOut = () => api.logout().then(() => location.reload(), toastError);
+
   return (
     <>
       <h1 class="unseen">Settings</h1>
       <Await of={loaded}>
-        {({ settings, playlists, overview: o, app }) => (
+        {({ settings, playlists, overview: o }) => (
           <div class="settings">
             <Defaults key={JSON.stringify(settings)} settings={settings} playlists={playlists} onSaved={loaded.reload} />
             <Alerts key={`alerts ${JSON.stringify(settings)}`} settings={settings} onSaved={loaded.reload} />
-            <Updates app={app} onChanged={loaded.reload} />
+            <Updates />
             <Password />
+            <Accounts />
             <section>
               <h2>Server</h2>
               <dl>
@@ -34,6 +36,8 @@ export function SettingsPage({ username }: { username: string }) {
                 </dd>
                 <dt>Largest upload</dt>
                 <dd>{bytes(o.max_upload_bytes)}</dd>
+                <dt>Video conversion</dt>
+                <dd>{o.converts_videos ? "Enabled" : "Off"}</dd>
                 <dt>Version</dt>
                 <dd>{o.version}</dd>
               </dl>
@@ -43,11 +47,7 @@ export function SettingsPage({ username }: { username: string }) {
                 </a>
               </p>
             </section>
-            <section>
-              <h2>Session</h2>
-              <p>You are signed in as {username}.</p>
-              <Button onClick={signOut}>Sign out</Button>
-            </section>
+            <Sessions username={username} />
           </div>
         )}
       </Await>
@@ -168,79 +168,161 @@ function Alerts({ settings, onSaved }: { settings: Settings; onSaved: () => Prom
   );
 }
 
-function Updates({ app, onChanged }: { app: PlayerApp | null; onChanged: () => Promise<void> }) {
-  const [busy, setBusy] = useState(false);
-  const [removing, setRemoving] = useState(false);
+function Updates() {
+  const offer = useLoad(async () => ({ app: await api.playerApp() }), [], 10_000);
   const picker = useRef<HTMLInputElement>(null);
-  const upload = async (file: File | undefined) => {
-    if (!file) return;
-    setBusy(true);
-    await api
-      .uploadPlayerApp(file)
-      .then(() => toast("App uploaded. The displays install it by themselves."), toastError);
-    if (picker.current) picker.current.value = "";
-    setBusy(false);
-    await onChanged();
-  };
+  const [upload, setUpload] = useState<{ file: File; previous: PlayerApp | null } | null>(null);
+  const [question, ask] = useState<Question | null>(null);
   return (
     <section>
       <h2>App on the displays</h2>
       <p class="quiet">
-        Upload a newer APK of the Signox player and every display installs it by itself. It must be signed with the same key
-        as the installed app. The first time, someone has to allow the installation on each screen.
+        Choose a player APK signed with the same key as the installed app. Test it on one display first.
+        Android may ask for permission on the screen.
       </p>
-      {app && (
-        <dl>
-          <dt>File</dt>
-          <dd>
-            {app.name}, {bytes(app.size)}
-          </dd>
-          <dt>Uploaded</dt>
-          <dd>{ago(app.uploaded_at)}</dd>
-          <dt>Installed</dt>
-          <dd>
-            {app.displays === 0 ? "No display is paired" : `On ${app.installed} of ${app.displays} ${app.displays === 1 ? "display" : "displays"}`}
-            {app.displays > 0 && app.displays <= 40 && (
-              <span class="screens" aria-hidden="true">
-                {Array.from({ length: app.displays }, (_, i) => (
-                  <i key={i} class={i < app.installed ? "has" : undefined} />
-                ))}
-              </span>
-            )}
-          </dd>
-        </dl>
-      )}
-      <input
-        ref={picker}
-        class="unseen"
-        type="file"
-        accept=".apk,application/vnd.android.package-archive"
-        tabIndex={-1}
-        aria-hidden="true"
-        onChange={(e) => upload(e.currentTarget.files?.[0])}
-      />
-      <div class="actions">
-        <Button kind={app ? "plain" : "primary"} busy={busy} onClick={() => picker.current?.click()}>
-          {app ? "Upload another APK" : "Upload APK"}
-        </Button>
-        {app && <Button onClick={() => setRemoving(true)}>Stop offering</Button>}
-      </div>
-      {removing && (
-        <Confirm
-          onClose={() => setRemoving(false)}
-          question={{
-            title: "Stop offering this app?",
-            text: "Displays keep the version that they have installed. Displays that have not installed it yet stay on their old version.",
-            action: "Stop offering",
-            run: async () => {
-              await api.removePlayerApp();
-              toast("The app is no longer offered");
-              await onChanged();
-            },
-          }}
-        />
-      )}
+      <Await of={offer}>
+        {({ app }) => (
+          <>
+            {app && <UpdateProgress app={app} />}
+            <input
+              ref={picker}
+              class="unseen"
+              type="file"
+              accept=".apk,application/vnd.android.package-archive"
+              aria-label="Player APK"
+              tabIndex={-1}
+              aria-hidden="true"
+              onChange={(e) => {
+                const file = e.currentTarget.files?.[0];
+                if (file) setUpload({ file, previous: app });
+                e.currentTarget.value = "";
+              }}
+            />
+            <div class="actions">
+              <Button kind={app ? "plain" : "primary"} onClick={() => picker.current?.click()}>
+                {app ? "Choose another APK" : "Choose APK"}
+              </Button>
+              {app?.pilot_device_id && app.installed === 1 && (
+                <Button kind="primary" onClick={() => ask({
+                  title: "Offer this update to all displays?",
+                  text: `${app.targets[0]?.name} runs ${app.name}. Every paired display will be able to install this build. Playback may pause while the app restarts.`,
+                  action: "Offer to all",
+                  run: async () => {
+                    await api.promotePlayerApp(app.revision);
+                    toast("All paired displays can now install the update.");
+                    await offer.reload();
+                  },
+                })}>Offer to all</Button>
+              )}
+              {app && (
+                <Button onClick={() => ask({
+                  title: "Stop offering this app?",
+                  text: `Displays keep the version they have installed. This stops new downloads of ${app.name}.`,
+                  action: "Stop offering",
+                  run: async () => {
+                    await api.removePlayerApp(app.revision);
+                    toast("The app is no longer offered.");
+                    await offer.reload();
+                  },
+                })}>Stop offering</Button>
+              )}
+            </div>
+          </>
+        )}
+      </Await>
+      {question && <Confirm question={question} onClose={() => ask(null)} />}
+      {upload && <UploadApp {...upload} onChanged={offer.reload} onClose={() => setUpload(null)} />}
     </section>
+  );
+}
+
+function UpdateProgress({ app }: { app: PlayerApp }) {
+  const pilot = app.pilot_device_id !== null;
+  return (
+    <>
+      <dl>
+        <dt>File</dt>
+        <dd>{app.name}, {bytes(app.size)}</dd>
+        <dt>Uploaded</dt>
+        <dd>{ago(app.uploaded_at)}</dd>
+        <dt>Offered to</dt>
+        <dd>{pilot ? app.targets[0]?.name ?? "Test display no longer paired" : "All paired displays"}</dd>
+        <dt>Installed</dt>
+        <dd aria-live="polite">
+          {app.displays === 0 ? "No paired displays" : `On ${app.installed} of ${app.displays} ${app.displays === 1 ? "display" : "displays"}`}
+          {app.displays > 0 && app.displays <= 40 && (
+            <span class="screens" aria-hidden="true">
+              {app.targets.map((t) => <i key={t.id} title={t.name} class={t.installed ? "has" : undefined} />)}
+            </span>
+          )}
+        </dd>
+      </dl>
+      {app.displays > 0 && (
+        <details class="update-targets">
+          <summary>Display versions</summary>
+          <ul>
+            {app.targets.map((t) => (
+              <li key={t.id}>
+                <a href={`#/displays/${t.id}`}>{t.name}</a>
+                <span>{t.version ?? "No report"}</span>
+                <strong>{t.installed ? "Installed" : "Pending"}</strong>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+      {pilot && app.installed === 0 && (
+        <p class="note">{app.displays ? "When the test display reports this build, you can offer it to all displays." :
+          "Choose the APK again to select another test display."}</p>
+      )}
+    </>
+  );
+}
+
+function UploadApp({ file, previous, onClose, onChanged }: {
+  file: File; previous: PlayerApp | null; onClose: () => void; onChanged: () => Promise<void>;
+}) {
+  const devices = useLoad(async () => (await api.devices()).filter((d) => d.paired));
+  const [target, setTarget] = useState("");
+  const form = useSubmit(async () => {
+    if (!target) return;
+    await api.uploadPlayerApp(file, target === "all" ? null : Number(target), previous?.revision ?? "none");
+    toast(target === "all" ? "Update offered to all paired displays." : "Only the test display can install this update.");
+    await onChanged();
+    onClose();
+  });
+  return (
+    <Dialog title="Offer a player update" onClose={onClose}>
+      <form onSubmit={form.onSubmit}>
+        <p class="wrap">{file.name} · {bytes(file.size)}</p>
+        {previous && <p class="wrap">This replaces the current offer of {previous.name}.</p>}
+        <Await of={devices}>
+          {(list) => (
+            <Field label="Offer to" error={form.errorFor("pilot_device_id")}>
+              {(p) => (
+                <select {...p} required disabled={form.busy} value={target} onChange={(e) => setTarget(e.currentTarget.value)}>
+                  <option disabled value="">Choose who can install this update</option>
+                  {list.length > 0 && (
+                    <optgroup label="Test on one display">
+                      {list.map((d) => <option key={d.id} value={d.id}>{d.name} · #{d.id}</option>)}
+                    </optgroup>
+                  )}
+                  <option value="all">All paired displays</option>
+                </select>
+              )}
+            </Field>
+          )}
+        </Await>
+        {target === "all" && <p>Every paired display can install this build, including displays paired later. Installation restarts the player.</p>}
+        {form.formError()}
+        <footer>
+          <Button onClick={onClose} disabled={form.busy}>Cancel</Button>
+          <Button type="submit" kind="primary" disabled={!target} busy={form.busy}>
+            {target === "all" ? "Offer to all" : "Offer to test display"}
+          </Button>
+        </footer>
+      </form>
+    </Dialog>
   );
 }
 
@@ -272,6 +354,41 @@ function Password() {
           Change password
         </Button>
       </form>
+    </section>
+  );
+}
+
+function Sessions({ username }: { username: string }) {
+  const sessions = useLoad(api.session, [], 30_000);
+  const [confirm, setConfirm] = useState(false);
+  return (
+    <section>
+      <h2>Sessions</h2>
+      <p>You are signed in as {username}.</p>
+      <Await of={sessions}>
+        {({ other_sessions: count }) => (
+          <>
+            <p class="quiet">{count === 0 ? "Only this session is active." : `You have ${count} other active ${count === 1 ? "session" : "sessions"}.`}</p>
+            {count > 0 && <Button onClick={() => setConfirm(true)}>Sign out other sessions</Button>}
+          </>
+        )}
+      </Await>
+      <Button onClick={() => api.logout().then(() => location.reload(), toastError)}>Sign out here</Button>
+      {confirm && (
+        <Confirm
+          onClose={() => setConfirm(false)}
+          question={{
+            title: "Sign out other sessions?",
+            text: "You’ll stay signed in here. Paired displays will keep playing.",
+            action: "Sign out other sessions",
+            run: async () => {
+              await api.logoutOthers();
+              toast("Other sessions signed out");
+              await sessions.reload();
+            },
+          }}
+        />
+      )}
     </section>
   );
 }

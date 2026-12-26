@@ -10,10 +10,11 @@ You need Rust (stable), Node.js 24, Python 3 and OpenSSL; for the player also
 JDK 17 or newer and the Android SDK with platform 36.
 
 ```sh
-git clone <this repository> && cd <folder>
+git clone https://github.com/BrunnerLeo/signox.git && cd signox
 (cd web && npm ci && npm run build)
 cargo run -p signox-server       # http://localhost:8080, the setup code is in the output
-scripts/check.sh                 # all tests that need no device
+scripts/check.sh                 # core, API, dashboard and player
+cd web && npm run test:browser && cd ..  # installed Chrome or CHROME_BIN
 ```
 
 `check.sh` skips the player without `ANDROID_HOME`. Commands for single parts and
@@ -51,8 +52,10 @@ discriminating contributions and exclude their authors.
 
 1. Raise the version in `Cargo.toml`, `web/package.json`, `compose.yaml` and
    `android/app/build.gradle.kts`. There, `versionCode` must grow, too.
-2. Update `CHANGELOG.md` and run `cargo build --release --locked`, `scripts/check.sh`,
-   `scripts/smoke-test.sh docker` and `scripts/device-test.py`.
+2. Update `CHANGELOG.md` and `docs/release-<version>.md`. Run
+   `cargo build --release --locked`, `scripts/check.sh`,
+   `python3 scripts/test-transport.py` and both `scripts/smoke-test.sh docker`
+   and `scripts/smoke-test.sh docker-ffmpeg`.
 3. Build the APK with the release key. **Always use the same key**: Android
    refuses updates that are signed with another one. Never commit it.
 4. Test an upgrade on a disposable device. This removes any installed player
@@ -62,11 +65,18 @@ discriminating contributions and exclude their authors.
    python3 scripts/device-test.py <serial> --upgrade-from <previous-release.apk> --offline-schedule
    ```
 
-5. From a clean checkout with fresh builds, run `scripts/package.sh`. Put
+5. From a clean checkout with fresh builds, run
+   `SIGNOX_PREVIOUS_APK=path/to/previous.apk scripts/package.sh`. This checks
+   that the signing certificate is unchanged and the version code increased.
+   For a first release omit the previous APK. Put
    `aapt` and `apksigner` from the SDK build-tools on PATH. The script packages
    the current host CMS binary and dashboard, both APKs, a Git source archive,
    the commit ID and checksums in `dist/signox-<version>/`. Run
    `shasum -a 256 -c SHA256SUMS` there to check the files. Keep the R8 mapping
    from `android/app/build/outputs/mapping/release/` privately for crash reports.
-6. Tag the commit as `v<version>` and attach the APK with its SHA-256 to the
-   release.
+   For a separate package directory use `scripts/package.sh dist/releases`.
+   Existing packages are never overwritten.
+6. Tag the tested commit as `v<version>`. Publish the three files from the
+   package's `github/` subdirectory. Use `RELEASE_NOTES.md` as the release
+   description and verify the downloads against that directory's
+   `SHA256SUMS`. Keep the debug build and signing material out of the release.

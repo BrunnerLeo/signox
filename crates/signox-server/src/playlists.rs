@@ -224,12 +224,12 @@ fn name_conflict(e: rusqlite::Error) -> ApiError {
 
 pub async fn create(
     State(app): State<Ctx>,
-    _: Admin,
+    admin: Admin,
     Input(input): Input<PlaylistInput>,
 ) -> ApiResult<(StatusCode, Json<Playlist>)> {
     let name = input.checked_name()?;
     app.db
-        .call(move |conn| {
+        .change(admin, "Created playlist", None, move |conn| {
             let tx = conn.transaction()?;
             tx.execute(
                 "INSERT INTO playlists (name, created_at, updated_at) VALUES (?1, ?2, ?2)",
@@ -246,14 +246,14 @@ pub async fn create(
 
 pub async fn update(
     State(app): State<Ctx>,
-    _: Admin,
+    admin: Admin,
     Id(id): Id,
     Input(input): Input<PlaylistInput>,
 ) -> ApiResult<Json<Playlist>> {
     let name = input.checked_name()?;
     let playlist = app
         .db
-        .call(move |conn| {
+        .change(admin, "Updated playlist", Some(id), move |conn| {
             let tx = conn.transaction()?;
             let updated = tx
                 .execute(
@@ -273,9 +273,9 @@ pub async fn update(
     Ok(Json(playlist))
 }
 
-pub async fn remove(State(app): State<Ctx>, _: Admin, Id(id): Id) -> ApiResult<StatusCode> {
+pub async fn remove(State(app): State<Ctx>, admin: Admin, Id(id): Id) -> ApiResult<StatusCode> {
     app.db
-        .call(move |conn| {
+        .change(admin, "Removed playlist", Some(id), move |conn| {
             let used_by = find(conn, id)?.summary.used_by;
             if !used_by.is_empty() {
                 return Err(ApiError::conflict(
