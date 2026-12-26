@@ -80,6 +80,43 @@
             </LinearLayout>
 
             <LinearLayout
+                android:id="@+id/lock"
+                style="@style/Panel"
+                android:background="@drawable/panel"
+                android:visibility="gone">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:labelFor="@id/pin"
+                    android:text="@string/pin_title"
+                    android:textColor="@android:color/white"
+                    android:textSize="18sp" />
+
+                <EditText
+                    android:id="@+id/pin"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="16dp"
+                    android:autofillHints=""
+                    android:imeOptions="actionDone|flagNoExtractUi"
+                    android:inputType="numberPassword"
+                    android:maxLength="8"
+                    android:minHeight="52dp"
+                    android:textSize="18sp" />
+
+                <Button
+                    android:id="@+id/unlock"
+                    style="@style/Action"
+                    android:text="@string/pin_open" />
+
+                <Button
+                    android:id="@+id/lock_back"
+                    style="@style/Action"
+                    android:text="@string/menu_resume" />
+            </LinearLayout>
+
+            <LinearLayout
                 android:id="@+id/menu"
                 style="@style/Panel"
                 android:background="@drawable/panel"

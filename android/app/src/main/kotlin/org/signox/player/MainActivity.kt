@@ -62,6 +62,10 @@ class MainActivity : Activity() {
     private val address by lazy { findViewById<EditText>(R.id.address) }
     private val connect by lazy { findViewById<Button>(R.id.connect) }
     private val menu by lazy { findViewById<View>(R.id.menu) }
+    private val lock by lazy { findViewById<View>(R.id.lock) }
+    private val pin by lazy { findViewById<EditText>(R.id.pin) }
+    private var wrongPins = 0
+    private var pinBlockedUntil = 0L
 
     // ---- Lifecycle ----------------------------------------------------------
 
@@ -269,7 +273,7 @@ class MainActivity : Activity() {
         val opening = setup && message.visibility != View.VISIBLE
         address.show(setup)
         connect.show(setup)
-        message.show(menu.visibility != View.VISIBLE)
+        message.show(!menuOpen)
         if (opening) address.requestFocus()
     }
 
@@ -290,7 +294,7 @@ class MainActivity : Activity() {
 
     private fun connect(server: String, pin: String?) {
         // On TVs it would stay open and cover the pairing code and the content.
-        getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(address.windowToken, 0)
+        hideKeyboard()
         connect.isEnabled = false
         connect.setText(R.string.connecting)
         thread {
@@ -336,7 +340,7 @@ class MainActivity : Activity() {
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-        if (message.visibility != View.VISIBLE && menu.visibility != View.VISIBLE) touch.onTouchEvent(event)
+        if (message.visibility != View.VISIBLE && !menuOpen) touch.onTouchEvent(event)
         return super.dispatchTouchEvent(event)
     }
 
@@ -352,16 +356,56 @@ class MainActivity : Activity() {
     @Deprecated("Replaced by OnBackInvokedCallback in Android 13")
     override fun onBackPressed() = toggleMenu()
 
-    private fun toggleMenu() = if (menu.visibility == View.VISIBLE) closeMenu() else openMenu()
+    /** The menu or the question for its PIN is on the screen. */
+    private val menuOpen get() = menu.visibility == View.VISIBLE || lock.visibility == View.VISIBLE
+
+    private fun toggleMenu() = if (menuOpen) closeMenu() else openMenu()
 
     private val closeLater = Runnable { closeMenu() }
 
     override fun onUserInteraction() {
         handler.removeCallbacks(closeLater)
-        if (menu.visibility == View.VISIBLE) handler.postDelayed(closeLater, MENU_MS)
+        if (menuOpen) handler.postDelayed(closeLater, MENU_MS)
     }
 
+    /** Asks for the PIN first if the CMS has set one. Without a server there is nothing to protect. */
     private fun openMenu() {
+        if (app.state.connection == null || app.agent.active?.menuPin == null) return showMenu()
+        pin.setText("")
+        pin.error = null
+        lock.show(true)
+        message.show(false)
+        pin.requestFocus()
+        onUserInteraction()
+    }
+
+    private fun checkPin() {
+        val now = SystemClock.elapsedRealtime()
+        val expected = app.agent.active?.menuPin
+        when {
+            now < pinBlockedUntil -> pin.error = getString(R.string.pin_wait)
+            expected == null || pin.text.toString() == expected -> {
+                wrongPins = 0
+                hideKeyboard()
+                lock.show(false)
+                showMenu()
+            }
+            else -> {
+                pin.setText("")
+                pin.error = getString(R.string.pin_wrong)
+                // Slows down trying all PINs with the remote control.
+                if (++wrongPins >= MAX_WRONG_PINS) {
+                    wrongPins = 0
+                    pinBlockedUntil = now + PIN_BLOCK_MS
+                }
+            }
+        }
+    }
+
+    private fun hideKeyboard() =
+        getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(window.decorView.windowToken, 0)
+
+    private fun showMenu() {
         val server = app.state.connection?.server ?: "–"
         findViewById<TextView>(R.id.info).text = getString(R.string.menu_info, server, app.version)
         findViewById<View>(R.id.overlay).show(Build.VERSION.SDK_INT >= 29 && !Settings.canDrawOverlays(this))
@@ -377,6 +421,8 @@ class MainActivity : Activity() {
     }
 
     private fun closeMenu() {
+        hideKeyboard()
+        lock.show(false)
         menu.show(false)
         update()
     }
@@ -391,6 +437,11 @@ class MainActivity : Activity() {
     private fun setUpMenu() {
         fun on(id: Int, action: (Button) -> Unit) = findViewById<Button>(id).setOnClickListener { action(it as Button) }
         on(R.id.resume) { closeMenu() }
+        on(R.id.lock_back) { closeMenu() }
+        on(R.id.unlock) { checkPin() }
+        pin.setOnEditorActionListener { _, action, _ ->
+            (action == EditorInfo.IME_ACTION_DONE).also { if (it) checkPin() }
+        }
         on(R.id.overlay) {
             try {
                 startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.fromParts("package", packageName, null)))
@@ -425,6 +476,8 @@ class MainActivity : Activity() {
         const val TICK_MS = 5_000L
         const val SAVE_MS = 30_000L
         const val MENU_MS = 30_000L
+        const val MAX_WRONG_PINS = 5
+        const val PIN_BLOCK_MS = 60_000L
         const val MAX_FAILURES = 2
         const val FORGET_FAILURES_MS = 10 * 60_000L
     }

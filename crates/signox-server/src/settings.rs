@@ -21,6 +21,9 @@ pub struct Settings {
     pub alert_webhook_url: Option<String>,
     #[serde(default = "five")]
     pub alert_after_minutes: i64,
+    /// Digits that a player asks for before it opens its menu.
+    #[serde(default)]
+    pub menu_pin: Option<String>,
 }
 
 fn five() -> i64 {
@@ -40,6 +43,7 @@ pub fn load(conn: &Connection) -> rusqlite::Result<Settings> {
         alert_after_minutes: get("alert_after_minutes")?
             .and_then(|v| v.parse().ok())
             .unwrap_or_else(five),
+        menu_pin: get("menu_pin")?,
     })
 }
 
@@ -73,6 +77,12 @@ pub async fn update(
             "Enter an address that starts with https:// or http://.",
         ));
     }
+    input.menu_pin = input.menu_pin.filter(|pin| !pin.is_empty());
+    if input.menu_pin.as_deref().is_some_and(|pin| {
+        !(4..=8).contains(&pin.len()) || !pin.bytes().all(|b| b.is_ascii_digit())
+    }) {
+        return Err(ApiError::invalid("menu_pin", "A PIN has 4 to 8 digits."));
+    }
     // Displays report every minute, so anything shorter would be a false alarm.
     if !(2..=1440).contains(&input.alert_after_minutes) {
         return Err(ApiError::invalid(
@@ -94,6 +104,7 @@ pub async fn update(
                     input.default_playlist_id.map(|id| id.to_string()),
                 ),
                 ("alert_webhook_url", input.alert_webhook_url),
+                ("menu_pin", input.menu_pin),
                 (
                     "alert_after_minutes",
                     Some(input.alert_after_minutes.to_string()),

@@ -1315,3 +1315,43 @@ async fn an_alert_that_fails_is_sent_again_and_bad_addresses_are_rejected() {
         (&Value::Null, &json!(5))
     );
 }
+
+#[tokio::test]
+async fn the_menu_pin_reaches_the_players_and_must_be_digits() {
+    let cms = Cms::new().await;
+    let (_, token) = cms.pair("TV").await;
+    let manifest = cms
+        .device(&token, "/api/device/manifest", &[])
+        .await
+        .expect(200);
+    assert!(manifest.json()["device"].get("menu_pin").is_none());
+    let etag = manifest.headers["etag"].to_str().unwrap().to_owned();
+    let save = |pin: Value| {
+        cms.call(
+            "PUT",
+            "/api/settings",
+            json!({"timezone": "UTC", "default_playlist_id": null, "menu_pin": pin}),
+        )
+    };
+    for bad in ["123", "123456789", "12a4", "١٢٣٤"] {
+        assert_eq!(
+            save(bad.into()).await.error(422, "invalid")["field"],
+            "menu_pin"
+        );
+    }
+    save("0420".into()).await.expect(200);
+    // The player has other content now, so it is told at once.
+    let manifest = cms
+        .device(
+            &token,
+            "/api/device/manifest?wait=30",
+            &[("if-none-match", &etag)],
+        )
+        .await
+        .expect(200);
+    assert_eq!(manifest.json()["device"]["menu_pin"], "0420");
+    assert_eq!(
+        save("".into()).await.expect(200).json()["menu_pin"],
+        Value::Null
+    );
+}

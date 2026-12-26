@@ -119,6 +119,7 @@ export interface Settings {
   default_playlist_id: number | null;
   alert_webhook_url: string | null;
   alert_after_minutes: number;
+  menu_pin: string | null;
 }
 
 export interface Overview {

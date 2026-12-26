@@ -21,6 +21,8 @@ class Manifest(
     val zone: ZoneId,
     val rotation: Int,
     val volume: Int,
+    /** Asked for before the menu opens, if set. */
+    val menuPin: String?,
     val defaultPlaylist: Long?,
     val playlists: Map<Long, Playlist>,
     val schedules: List<Schedule>,
@@ -60,6 +62,7 @@ class Manifest(
                 },
                 rotation = device.optInt("rotation").takeIf { it in setOf(90, 180, 270) } ?: 0,
                 volume = device.optInt("volume", 100).coerceIn(0, 100),
+                menuPin = device.stringOrNull("menu_pin")?.takeIf { it.isNotEmpty() },
                 defaultPlaylist = root.longOrNull("default_playlist"),
                 playlists = playlists,
                 // One schedule that this version does not understand must not

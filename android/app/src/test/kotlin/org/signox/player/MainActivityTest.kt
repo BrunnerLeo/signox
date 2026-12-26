@@ -59,7 +59,7 @@ class MainActivityTest {
     private fun fixture(name: String) = File(System.getenv("SIGNOX_TESTDATA"), "media/$name")
 
     /** Puts content in place as a finished synchronisation would. */
-    private fun store(vararg names: String, rotation: Int = 0) {
+    private fun store(vararg names: String, rotation: Int = 0, pin: String? = null) {
         val media = names.distinct().mapIndexed { i, name ->
             val file = fixture(name)
             val hash = MessageDigest.getInstance("SHA-256").digest(file.readBytes()).joinToString("") { "%02x".format(it) }
@@ -71,7 +71,7 @@ class MainActivityTest {
         app.state.connection = Connection("http://127.0.0.1:9", null, "token")
         app.state.active = Manifest.parse(
             "r1",
-            """{"device": {"name": "Lobby", "timezone": "UTC", "rotation": $rotation, "volume": 50}, "default_playlist": 1,
+            """{"device": {"name": "Lobby", "timezone": "UTC", "rotation": $rotation, "volume": 50, "menu_pin": ${pin?.let { "\"$it\"" }}}, "default_playlist": 1,
                 "playlists": [{"id": 1, "name": "P", "items": $items}], "schedules": [], "media": $media}""",
         )
         // The process starts again and finds the stored state.
@@ -169,6 +169,39 @@ class MainActivityTest {
         assertEquals(PackageManager.COMPONENT_ENABLED_STATE_ENABLED, app.packageManager.getComponentEnabledSetting(home))
         view(R.id.resume).performClick()
         assertFalse(visible(R.id.menu))
+    }
+
+    @Test
+    fun `the menu opens only with the PIN that the CMS has set`() {
+        store("poster.png", pin = "0420")
+        launch()
+        val pin = activity.findViewById<EditText>(R.id.pin)
+        activity.onKeyDown(android.view.KeyEvent.KEYCODE_MENU, android.view.KeyEvent(0, android.view.KeyEvent.KEYCODE_MENU))
+        assertTrue(visible(R.id.lock))
+        assertFalse(visible(R.id.menu))
+        repeat(5) {
+            pin.setText("1234")
+            view(R.id.unlock).performClick()
+            assertEquals("Wrong PIN. Try again.", pin.error.toString())
+            assertFalse(visible(R.id.menu))
+        }
+        // Five wrong attempts block even the right PIN for a minute.
+        pin.setText("0420")
+        view(R.id.unlock).performClick()
+        assertEquals("Too many wrong attempts. Wait a minute.", pin.error.toString())
+        assertFalse(visible(R.id.menu))
+        org.robolectric.shadows.ShadowSystemClock.advanceBy(Duration.ofSeconds(61))
+        view(R.id.unlock).performClick()
+        assertTrue(visible(R.id.menu))
+        assertFalse(visible(R.id.lock))
+
+        // Every opening asks again, and the question can be left.
+        view(R.id.resume).performClick()
+        activity.onKeyDown(android.view.KeyEvent.KEYCODE_MENU, android.view.KeyEvent(0, android.view.KeyEvent.KEYCODE_MENU))
+        assertTrue(visible(R.id.lock))
+        assertEquals("", pin.text.toString())
+        view(R.id.lock_back).performClick()
+        assertFalse(visible(R.id.lock) || visible(R.id.menu))
     }
 
     @Test

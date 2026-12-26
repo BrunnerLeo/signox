@@ -145,6 +145,9 @@ struct DeviceInfo {
     timezone: String,
     rotation: i64,
     volume: i64,
+    /// The player asks for it before it opens its menu.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    menu_pin: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -197,6 +200,7 @@ impl Content {
                         timezone: r.get::<_, Option<_>>(1)?.unwrap_or(settings.timezone),
                         rotation: r.get(3)?,
                         volume: r.get(4)?,
+                        menu_pin: settings.menu_pin,
                     },
                     r.get::<_, Option<i64>>(2)?,
                 ))

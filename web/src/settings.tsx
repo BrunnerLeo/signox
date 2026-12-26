@@ -90,6 +90,24 @@ function Defaults({ settings, playlists, onSaved }: { settings: Settings; playli
             </select>
           )}
         </Field>
+        <Field
+          label="PIN for the menu of the players (optional)"
+          hint="4 to 8 digits. A display then asks for it before its menu opens, also without a connection. If this server is lost, such a display can only be reset by deleting the data of the app in Android’s settings."
+          error={form.errorFor("menu_pin")}
+        >
+          {(p) => (
+            <input
+              {...p}
+              class="short"
+              inputMode="numeric"
+              autocomplete="off"
+              pattern="[0-9]{4,8}"
+              maxLength={8}
+              value={input.menu_pin ?? ""}
+              onInput={(e) => setInput({ ...input, menu_pin: e.currentTarget.value || null })}
+            />
+          )}
+        </Field>
         {form.formError()}
         <Button kind="primary" type="submit" busy={form.busy}>
           Save settings

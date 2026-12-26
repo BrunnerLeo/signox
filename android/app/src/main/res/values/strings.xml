@@ -24,6 +24,11 @@
     <string name="cannot_play">The assigned content cannot be played. The dashboard shows the reason.</string>
     <string name="sync_failed">The last update failed: %1$s</string>
 
+    <string name="pin_title">Enter the PIN to open the menu</string>
+    <string name="pin_open">Open menu</string>
+    <string name="pin_wrong">Wrong PIN. Try again.</string>
+    <string name="pin_wait">Too many wrong attempts. Wait a minute.</string>
+
     <string name="menu_info">Server: %1$s\nVersion %2$s</string>
     <string name="menu_resume">Back to playback</string>
     <string name="menu_overlay">Allow start after a restart</string>
