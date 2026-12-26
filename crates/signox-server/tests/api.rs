@@ -1799,3 +1799,30 @@ async fn videos_that_do_not_play_are_converted_when_ffmpeg_is_there() {
     );
     assert_eq!(cms.get("/api/media").await.json(), json!([]));
 }
+
+/// Exercise the actual encoder, filters and container parser together.
+#[tokio::test]
+#[ignore = "requires ffmpeg with libx264"]
+async fn real_ffmpeg_converts_avi_without_upscaling() {
+    let ffmpeg = std::env::var_os("SIGNOX_FFMPEG").unwrap_or_else(|| "ffmpeg".into());
+    let dir = TempDir::new().unwrap();
+    let avi = dir.path().join("small.avi");
+    let status = std::process::Command::new(&ffmpeg)
+        .args(["-nostdin", "-loglevel", "error", "-f", "lavfi", "-i"])
+        .arg("color=blue:size=320x180:duration=1")
+        .args(["-c:v", "mpeg4"])
+        .arg(&avi)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let cms = Cms::with(|config| config.ffmpeg = Some(ffmpeg.into())).await;
+    let media = cms
+        .upload("small.avi", std::fs::read(avi).unwrap())
+        .await
+        .expect(201)
+        .json();
+    assert_eq!(media["converted"], true);
+    assert_eq!(media["codec"], "avc1");
+    assert_eq!(media["width"], 320);
+    assert_eq!(media["height"], 180);
+}

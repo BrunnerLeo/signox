@@ -30,6 +30,11 @@ cargo build --release
 python3 scripts/device-test.py <serial>
 ```
 
+To exercise conversion with a real encoder, install ffmpeg with libx264 or
+set `SIGNOX_FFMPEG` to its absolute path. Run
+`cargo test --locked -p signox-server --test api -- --include-ignored`.
+The default suite uses a stand-in so contributors can work without ffmpeg.
+
 ## Pull requests
 
 - One topic per pull request, with commits in the style of
