@@ -10,7 +10,7 @@ export function SettingsPage({ username }: { username: string }) {
     const [settings, playlists, overview, app] = await Promise.all([api.settings(), api.playlists(), api.overview(), api.playerApp()]);
     return { settings, playlists, overview, app };
   });
-  const signOut = () => api.logout().then(() => location.reload(), toastError);
+
   return (
     <>
       <h1 class="unseen">Settings</h1>
@@ -43,11 +43,7 @@ export function SettingsPage({ username }: { username: string }) {
                 </a>
               </p>
             </section>
-            <section>
-              <h2>Session</h2>
-              <p>You are signed in as {username}.</p>
-              <Button onClick={signOut}>Sign out</Button>
-            </section>
+            <Sessions username={username} />
           </div>
         )}
       </Await>
@@ -272,6 +268,41 @@ function Password() {
           Change password
         </Button>
       </form>
+    </section>
+  );
+}
+
+function Sessions({ username }: { username: string }) {
+  const sessions = useLoad(api.session, [], 30_000);
+  const [confirm, setConfirm] = useState(false);
+  return (
+    <section>
+      <h2>Sessions</h2>
+      <p>You are signed in as {username}.</p>
+      <Await of={sessions}>
+        {({ other_sessions: count }) => (
+          <>
+            <p class="quiet">{count === 0 ? "Only this session is active." : `You have ${count} other active ${count === 1 ? "session" : "sessions"}.`}</p>
+            {count > 0 && <Button onClick={() => setConfirm(true)}>Sign out other sessions</Button>}
+          </>
+        )}
+      </Await>
+      <Button onClick={() => api.logout().then(() => location.reload(), toastError)}>Sign out here</Button>
+      {confirm && (
+        <Confirm
+          onClose={() => setConfirm(false)}
+          question={{
+            title: "Sign out other sessions?",
+            text: "You’ll stay signed in here. Paired displays will keep playing.",
+            action: "Sign out other sessions",
+            run: async () => {
+              await api.logoutOthers();
+              toast("Other sessions signed out");
+              await sessions.reload();
+            },
+          }}
+        />
+      )}
     </section>
   );
 }

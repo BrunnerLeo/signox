@@ -22,7 +22,8 @@ the header `X-Signox-Request: 1`, which protects against cross-site requests.
 | `GET /api/setup` | – | `{"needed": true}` until an administrator exists (public) |
 | `POST /api/setup` | `setup_code`, `username`, `password` | Creates the administrator, sets the cookie (public) |
 | `POST /api/session` | `username`, `password` | Signs in, sets the cookie (public) |
-| `GET /api/session` | – | `{"username"}` |
+| `GET /api/session` | – | Username and `other_sessions`, the count of other active sessions for this account |
+| `DELETE /api/account/other-sessions` | – | Ends every other session for the current administrator (204) |
 | `DELETE /api/session` | – | Signs out |
 | `PUT /api/account/password` | `current_password`, `password` | Ends all other sessions |
 

@@ -370,6 +370,7 @@ async fn every_management_endpoint_needs_a_session() {
         ("GET", "/api/session"),
         ("DELETE", "/api/session"),
         ("PUT", "/api/account/password"),
+        ("DELETE", "/api/account/other-sessions"),
         ("GET", "/api/overview"),
         ("GET", "/api/settings"),
         ("PUT", "/api/settings"),
@@ -1873,4 +1874,22 @@ async fn rotation_keeps_the_newest_valid_snapshots_and_skips_unrelated_directori
     assert!(!snapshot(1).exists());
     assert_eq!(backup::verify(&snapshot(2)).unwrap(), 0);
     assert_eq!(backup::verify(&snapshot(3)).unwrap(), 0);
+}
+
+#[tokio::test]
+async fn administrators_can_end_other_sessions_without_losing_their_own() {
+    let mut cms = Cms::new().await;
+    let original = cms.cookie.clone();
+    let login = json!({"username": "admin", "password": PASSWORD});
+    cms.cookie = cookie(&cms.call("POST", "/api/session", login).await.expect(200));
+    assert_eq!(cms.get("/api/session").await.json()["other_sessions"], 1);
+    cms.call("DELETE", "/api/account/other-sessions", Value::Null)
+        .await
+        .expect(204);
+    assert_eq!(
+        cms.get("/api/session").await.expect(200).json()["other_sessions"],
+        0
+    );
+    cms.cookie = original;
+    cms.get("/api/session").await.expect(401);
 }
