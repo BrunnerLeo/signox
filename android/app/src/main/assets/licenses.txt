@@ -29,6 +29,7 @@ AndroidX Annotation (Apache-2.0)
 AndroidX ExifInterface (Apache-2.0)
 AndroidX Media3 (Apache-2.0)
 Guava (Apache-2.0)
+JSpecify (Apache-2.0)
 JetBrains Annotations (Apache-2.0)
 Kotlin standard library (Apache-2.0)
 ------------------------------------------------------------------------------
