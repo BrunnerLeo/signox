@@ -22,7 +22,8 @@ The pictures show demo content.
 
 Version 0.2.0 is a local release candidate. The player has run in an Android TV 14
 emulator, **not yet on real displays**, and the container image has not been
-built yet. Video conversion has not run with a real ffmpeg. Try it on your own hardware before you rely on it, and
+built yet. [Release checks](docs/release-0.2.0.md) cover the native CMS,
+player upgrades and video conversion. Try it on your own hardware and
 [report what you find](CONTRIBUTING.md).
 
 ## Quick start

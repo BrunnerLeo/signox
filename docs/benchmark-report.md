@@ -120,10 +120,9 @@ Groups, alerts, the menu PIN, app updates and video conversion were added on
 - The webhook client delivered to a local receiver in the tests and verified a
   real certificate in the test that needs the internet.
 
-Not run: ffmpeg itself, which is not installed here; the tests use a stand-in
-program, so the arguments passed to ffmpeg have never produced a video. The
-webhook against a real chat service. The `with-ffmpeg` image. Updates on a real
-television, where manufacturers may always ask or forbid installations.
+The 0.1.0 tests used a stand-in for ffmpeg. The [0.2.0 release checks](release-0.2.0.md)
+include a conversion with the actual encoder. A real chat service, the
+`with-ffmpeg` image and updates on physical televisions remain untested.
 
 ## Tests that were not executed
 
