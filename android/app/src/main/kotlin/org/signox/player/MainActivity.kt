@@ -312,17 +312,19 @@ class MainActivity : Activity() {
             } catch (e: IOException) {
                 e
             }
-            runOnUiThread {
-                connect.isEnabled = true
-                connect.setText(R.string.connect)
-                val unknown = error?.untrustedCertificate()
-                when {
-                    isFinishing -> {}
-                    error == null -> update()
-                    unknown != null -> askToTrust(server, unknown.fingerprint)
-                    else -> address.error = getString(R.string.connect_failed, server, error.message ?: error.javaClass.simpleName)
-                }
-            }
+            runOnUiThread { connectionResult(server, error) }
+        }
+    }
+
+    internal fun connectionResult(server: String, error: IOException?) {
+        if (isFinishing || isDestroyed) return
+        connect.isEnabled = true
+        connect.setText(R.string.connect)
+        val unknown = error?.untrustedCertificate()
+        when {
+            error == null -> update()
+            unknown != null -> askToTrust(server, unknown.fingerprint)
+            else -> address.error = getString(R.string.connect_failed, server, error.message ?: error.javaClass.simpleName)
         }
     }
 

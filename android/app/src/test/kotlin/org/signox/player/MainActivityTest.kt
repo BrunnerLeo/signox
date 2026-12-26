@@ -1,5 +1,7 @@
 package org.signox.player
 
+import android.app.ActivityManager
+import android.app.ApplicationExitInfo
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -9,8 +11,12 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.TextView
 import java.io.File
+import java.io.IOException
 import java.security.MessageDigest
 import java.time.Duration
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -26,9 +32,13 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowActivityManager
+import org.robolectric.shadows.ShadowAlertDialog
+import org.robolectric.shadows.ShadowStatFs
 import org.signox.core.Connection
 import org.signox.core.Manifest
 import org.signox.core.Position
+import org.signox.core.UntrustedCertificateException
 
 /**
  * Runs the real app and activity on the JVM. Video decoding is not available
@@ -50,7 +60,7 @@ class MainActivityTest {
 
     @After
     fun close() {
-        if (::controller.isInitialized) controller.pause().stop().destroy()
+        if (::controller.isInitialized && !activity.isDestroyed) controller.pause().stop().destroy()
     }
 
     private fun view(id: Int): View = activity.findViewById(id)
@@ -137,6 +147,76 @@ class MainActivityTest {
         assertFalse(marker.exists())
         assertTrue(app.state.events.any { it.getString("code") == "crash" && hash !in it.getString("message") })
         await("the next image appears") { visible(R.id.image) }
+    }
+
+    @Test
+    @Config(sdk = [34])
+    fun `a late certificate reply cannot show a dialog on a destroyed activity`() {
+        launch()
+        val old = activity
+        controller.pause().stop().destroy()
+        assertTrue(old.isDestroyed)
+        old.connectionResult("https://localhost", IOException(UntrustedCertificateException("example", IOException())))
+        assertNull(ShadowAlertDialog.getLatestAlertDialog())
+    }
+
+    @Test
+    @Config(sdk = [34])
+    fun `connection status and pairing code are announced to assistive technology`() {
+        launch()
+        for (id in listOf(R.id.text, R.id.code)) {
+            assertEquals(View.ACCESSIBILITY_LIVE_REGION_POLITE, view(id).accessibilityLiveRegion)
+        }
+    }
+
+    @Test
+    @Config(sdk = [34])
+    fun `a recorded native decoder crash skips only that media id`() {
+        store("poster.png", "poster.jpg")
+        val exit = ShadowActivityManager.ApplicationExitInfoBuilder.newBuilder()
+            .setPid(123).setProcessName(app.packageName)
+            .setReason(ApplicationExitInfo.REASON_CRASH_NATIVE)
+            .setTimestamp(System.currentTimeMillis()).setProcessStateSummary("1".encodeToByteArray()).build()
+        shadowOf(app.getSystemService(ActivityManager::class.java)).addApplicationExitInfo(exit)
+        app.onCreate()
+        launch()
+        assertEquals(listOf("poster.jpg"), app.agent.inUse.map { it.name })
+        assertTrue(app.state.events.any { "native crash" in it.getString("message") })
+    }
+
+    @Test
+    @Config(sdk = [34])
+    fun `a stalled transfer cannot delay recovery from an unplayable clip`() {
+        store("red-2s.mp4", "poster.png")
+        val storage = app.store
+        ShadowStatFs.registerStats(app.noBackupFilesDir, 1_000_000, 900_000, 800_000)
+        val started = CountDownLatch(1)
+        val resume = CountDownLatch(1)
+        val transfer = FutureTask {
+            val next = org.signox.core.Media(3, "pending", true, "video/mp4", 1, "b".repeat(64))
+            try {
+                storage.download(next) { _, _ ->
+                    started.countDown()
+                    resume.await(30, TimeUnit.SECONDS)
+                    throw IOException("network disconnected")
+                }
+            } catch (_: IOException) {
+                // This transfer is intentionally never completed.
+            }
+        }
+        Thread(transfer).start()
+        try {
+            assertTrue(started.await(5, TimeUnit.SECONDS))
+            launch()
+            await("the next clip plays before the transfer finishes") {
+                visible(R.id.image) && app.agent.inUse.map { it.name } == listOf("poster.png")
+            }
+            assertFalse(transfer.isDone)
+        } finally {
+            resume.countDown()
+            transfer.get(5, TimeUnit.SECONDS)
+            ShadowStatFs.unregisterStats(app.noBackupFilesDir)
+        }
     }
 
     @Test

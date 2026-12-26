@@ -43,6 +43,7 @@
 
                 <TextView
                     android:id="@+id/text"
+                    android:accessibilityLiveRegion="polite"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="10dp"
@@ -52,6 +53,7 @@
 
                 <TextView
                     android:id="@+id/code"
+                    android:accessibilityLiveRegion="polite"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="20dp"
