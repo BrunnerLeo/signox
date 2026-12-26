@@ -192,7 +192,11 @@ async fn run(app: Ctx, setup_code: String) -> Result<(), String> {
     } else {
         "http"
     };
-    tracing::info!("listening on {scheme}://{}", config.listen);
+    // Let the OS choose and reserve a port when asked for port zero. Only
+    // advertise the actual address after all required sockets have bound.
+    let listener = TcpListener::bind(config.listen)
+        .map_err(|e| format!("cannot bind {}: {e}", config.listen))?;
+    let address = listener.local_addr().map_err(|e| e.to_string())?;
     let outcome = if let Some((cert, key)) = &config.tls {
         let tls = RustlsConfig::from_pem_file(cert, key)
             .await
@@ -204,12 +208,18 @@ async fn run(app: Ctx, setup_code: String) -> Result<(), String> {
             .and_then(axum_server::from_tcp)
             .map_err(|e| format!("cannot bind the health check at {health}: {e}"))?;
         tokio::spawn(health_server.serve(health_router(app).into_make_service()));
-        let mut server = axum_server::bind_rustls(config.listen, tls).handle(handle);
+        let mut server = axum_server::from_tcp_rustls(listener, tls)
+            .map_err(|e| e.to_string())?
+            .handle(handle);
         limit_headers(server.http_builder());
+        tracing::info!("listening on {scheme}://{address}");
         server.serve(service).await
     } else {
-        let mut server = axum_server::bind(config.listen).handle(handle);
+        let mut server = axum_server::from_tcp(listener)
+            .map_err(|e| e.to_string())?
+            .handle(handle);
         limit_headers(server.http_builder());
+        tracing::info!("listening on {scheme}://{address}");
         server.serve(service).await
     };
     outcome.map_err(|e| format!("cannot serve on {}: {e}", config.listen))?;

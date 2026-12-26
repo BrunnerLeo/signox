@@ -18,8 +18,6 @@ import org.junit.Assert.fail
 
 fun fixture(name: String) = File(System.getenv("SIGNOX_TESTDATA"), "media/$name")
 
-fun freePort() = ServerSocket(0).use { it.localPort }
-
 fun await(what: String, seconds: Int = 20, condition: () -> Boolean) {
     val end = System.nanoTime() + seconds * 1_000_000_000L
     while (!condition()) {
@@ -30,32 +28,36 @@ fun await(what: String, seconds: Int = 20, condition: () -> Boolean) {
 
 /** The real CMS binary in its own data directory, driven like the dashboard. */
 class Cms(private val dir: File, private val tls: Pair<File, File>? = null) : AutoCloseable {
-    val port = freePort()
-    val url = "http${if (tls != null) "s" else ""}://localhost:$port"
+    var port: Int = 0
+        private set
+    val url: String get() = if (tls != null) "https://localhost:$port" else "http://127.0.0.1:$port"
     private var process: Process? = null
     private val http = HttpClient.newHttpClient()
     private var cookie = ""
 
     fun start() {
+        val log = File(dir, "cms.log")
         val builder = ProcessBuilder(System.getenv("SIGNOX_SERVER_BINARY"))
-            .redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(File(dir, "cms.log")))
+            .redirectErrorStream(true).redirectOutput(log)
+        builder.environment().keys.removeIf { it.startsWith("SIGNOX_") }
         builder.environment() += mapOf(
             "SIGNOX_LISTEN" to "127.0.0.1:$port", "SIGNOX_DATA_DIR" to File(dir, "data").path,
             "SIGNOX_ADMIN_PASSWORD" to PASSWORD, "SIGNOX_MIN_FREE_MB" to "1",
-            "SIGNOX_HEALTH_PORT" to freePort().toString(),
+            "SIGNOX_HEALTH_PORT" to "0", "SIGNOX_LOG" to "info", "SIGNOX_FFMPEG" to "off",
         )
         tls?.let { (cert, key) ->
             builder.environment() += mapOf("SIGNOX_TLS_CERT" to cert.path, "SIGNOX_TLS_KEY" to key.path)
         }
         process = builder.start()
+        // Never probe another service on a port freed before our CMS bound it.
+        // The child reserves its own port and reuses it on a simulated restart.
+        val listening = Regex("""listening on https?://127\.0\.0\.1:(\d+)""")
         await("the CMS starts") {
-            try {
-                Socket(InetAddress.getLoopbackAddress(), port).close()
-                true
-            } catch (_: java.io.IOException) {
-                check(process!!.isAlive) { File(dir, "cms.log").readText() }
-                false
-            }
+            check(process!!.isAlive) { "CMS exited before binding its test port" }
+            val bound = listening.find(log.readText())?.groupValues?.get(1)?.toInt() ?: return@await false
+            check(bound > 0 && (port == 0 || port == bound))
+            port = bound
+            true
         }
         if (cookie.isEmpty() && tls == null) {
             val body = JSONObject().put("username", "admin").put("password", PASSWORD)

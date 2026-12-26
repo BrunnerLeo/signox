@@ -4,6 +4,7 @@ import concurrent.futures
 import http.client
 import json
 import os
+import re
 from pathlib import Path
 import secrets
 import socket
@@ -38,12 +39,12 @@ def exercise(tls):
         secret.write_text(password + "\n")
         secret.chmod(0o600)
         env = {
-            "SIGNOX_LISTEN": f"127.0.0.1:{port}" if tls else f"[::1]:{port}",
+            "SIGNOX_LISTEN": "127.0.0.1:0" if tls else "[::1]:0",
             "SIGNOX_ADMIN_PASSWORD_FILE": str(secret),
             "SIGNOX_DATA_DIR": str(folder / "data"),
             "SIGNOX_WEB_DIR": str(ROOT / "web/dist"),
             "SIGNOX_FFMPEG": "off",
-            "SIGNOX_LOG": "warn",
+            "SIGNOX_LOG": "info",
         }
         if tls:
             cert, key = folder / "cert.pem", folder / "key.pem"
@@ -51,12 +52,25 @@ def exercise(tls):
                             "-days", "1", "-subj", "/CN=localhost", "-addext", "subjectAltName=IP:127.0.0.1",
                             "-keyout", str(key), "-out", str(cert)], check=True, capture_output=True, timeout=15)
             ctx = ssl.create_default_context(cafile=str(cert))
-            health = free_port(host)
-            while health == port:
-                health = free_port(host)
+            health = port
             env.update(SIGNOX_TLS_CERT=str(cert), SIGNOX_TLS_KEY=str(key), SIGNOX_HEALTH_PORT=str(health))
-        with subprocess.Popen([BINARY], env=env) as server:
+        log = folder / "startup.log"
+        with log.open("wb") as stream, subprocess.Popen([BINARY], env=env, stdout=stream, stderr=stream) as server:
             try:
+                address = env["SIGNOX_LISTEN"][:-1]
+                scheme = "https" if tls else "http"
+                for _ in range(160):
+                    if server.poll() is not None:
+                        raise RuntimeError("The CMS did not start")
+                    line = re.search(re.escape(f"listening on {scheme}://{address}") + r"(\d+)", log.read_text())
+                    if line:
+                        port = int(line[1])
+                        assert port > 0, "Startup must report the bound port"
+                        env["SIGNOX_LISTEN"] = address + str(port)
+                        break
+                    time.sleep(0.05)
+                else:
+                    raise RuntimeError("No listener address in the CMS log")
                 for _ in range(120):
                     if server.poll() is not None:
                         raise RuntimeError("The CMS did not start")
@@ -91,8 +105,12 @@ def exercise(tls):
                                     SIGNOX_LISTEN=f"127.0.0.1:{free_port(host)}")
                     other = subprocess.run([BINARY], env=conflict, capture_output=True, timeout=10)
                     assert other.returncode != 0 and b"cannot bind the health check" in other.stderr
+                    assert b"listening on " not in other.stdout + other.stderr
                     print("Verified HTTPS, secure cookie, HSTS, password file, health-only port and bind conflict")
                 else:
+                    conflict = dict(env, SIGNOX_DATA_DIR=str(folder / "same-port"))
+                    other = subprocess.run([BINARY], env=conflict, capture_output=True, timeout=10)
+                    assert other.returncode != 0 and b"listening on " not in other.stdout + other.stderr
                     print("Verified IPv6-only HTTP, authentication and health check")
                 connection.close()
             finally:
