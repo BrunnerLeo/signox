@@ -1308,7 +1308,7 @@ async fn an_alert_that_fails_is_sent_again_and_bad_addresses_are_rejected() {
     assert_eq!(alerts::check(&cms.app, now + 600_000).await.unwrap(), 1);
     assert_eq!(received.recv().await.unwrap()["event"], "display_offline");
 
-    // Old dashboards do not send the new fields; the defaults apply.
+    // Old dashboards do not send the new fields; the alerts stay as they are.
     let saved = cms
         .call(
             "PUT",
@@ -1318,10 +1318,13 @@ async fn an_alert_that_fails_is_sent_again_and_bad_addresses_are_rejected() {
         .await
         .expect(200)
         .json();
-    assert_eq!(
-        (&saved["alert_webhook_url"], &saved["alert_after_minutes"]),
-        (&Value::Null, &json!(5))
+    assert!(
+        saved["alert_webhook_url"]
+            .as_str()
+            .is_some_and(|url| url.ends_with("/hook?token=secret")),
+        "{saved}"
     );
+    assert_eq!(saved["alert_after_minutes"], 5);
 }
 
 #[tokio::test]
@@ -1358,6 +1361,30 @@ async fn the_menu_pin_reaches_the_players_and_must_be_digits() {
         .await
         .expect(200);
     assert_eq!(manifest.json()["device"]["menu_pin"], "0420");
+    // A client that knows only the older settings removes neither the PIN nor
+    // the alerts, and each part can be saved alone.
+    let alerts =
+        json!({"alert_webhook_url": "https://chat.example/hook", "alert_after_minutes": 9});
+    let saved = cms.call("PUT", "/api/settings", alerts).await.expect(200);
+    assert_eq!(saved.json()["menu_pin"], "0420");
+    let older = json!({"timezone": "Europe/Berlin", "default_playlist_id": null});
+    let saved = cms.call("PUT", "/api/settings", older).await.expect(200);
+    assert_eq!(
+        saved.json(),
+        json!({"timezone": "Europe/Berlin", "default_playlist_id": null, "menu_pin": "0420",
+               "alert_webhook_url": "https://chat.example/hook", "alert_after_minutes": 9})
+    );
+    let saved = cms
+        .call("PUT", "/api/settings", json!({}))
+        .await
+        .expect(200);
+    assert_eq!(saved.json()["timezone"], "Europe/Berlin");
+    // Null and an empty text remove a value.
+    let saved = cms
+        .call("PUT", "/api/settings", json!({"alert_webhook_url": null}))
+        .await
+        .expect(200);
+    assert_eq!(saved.json()["alert_webhook_url"], Value::Null);
     assert_eq!(
         save("".into()).await.expect(200).json()["menu_pin"],
         Value::Null

@@ -121,7 +121,8 @@ display of a schedule switches the schedule off.
  "menu_pin": "0420"}
 ```
 
-The last three are optional. `POST /api/settings/alert-test` sends a test
+`PUT` changes the fields that are sent and keeps the others; `null` removes
+the default playlist, the webhook or the PIN. `POST /api/settings/alert-test` sends a test
 message to the webhook (`502 webhook_failed` with the reason).
 `GET /api/overview`: version, number of files, storage, `converts_videos`.
 

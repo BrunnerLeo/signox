@@ -210,7 +210,7 @@ export const api = {
 
   overview: () => call<Overview>("GET", "/overview"),
   settings: () => call<Settings>("GET", "/settings"),
-  saveSettings: (input: Settings) => call<Settings>("PUT", "/settings", input),
+  saveSettings: (input: Partial<Settings>) => call<Settings>("PUT", "/settings", input),
   testAlert: () => call<void>("POST", "/settings/alert-test"),
 
   media: () => call<Media[]>("GET", "/media"),

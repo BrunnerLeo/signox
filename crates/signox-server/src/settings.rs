@@ -1,6 +1,6 @@
 use axum::{Json, extract::State, http::StatusCode};
 use rusqlite::{Connection, OptionalExtension};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::json;
 
 use crate::{
@@ -12,17 +12,14 @@ use crate::{
 
 /// Defaults for displays that do not set their own value, and what applies to
 /// the whole installation.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct Settings {
     pub timezone: String,
     pub default_playlist_id: Option<i64>,
     /// Receives a message when a display stops making contact.
-    #[serde(default)]
     pub alert_webhook_url: Option<String>,
-    #[serde(default = "five")]
     pub alert_after_minutes: i64,
     /// Digits that a player asks for before it opens its menu.
-    #[serde(default)]
     pub menu_pin: Option<String>,
 }
 
@@ -57,57 +54,94 @@ pub async fn show(State(app): State<Ctx>, _: Admin) -> ApiResult<Json<Settings>>
     app.db.call(|c| Ok(Json(load(c)?))).await
 }
 
+/// What `PUT /api/settings` takes: every field is optional, and one that is
+/// missing keeps its value. So a client that knows only some of the settings,
+/// like the scripts written before alerts and the PIN existed, removes none.
+#[derive(Debug, Deserialize)]
+pub struct Change {
+    timezone: Option<String>,
+    #[serde(default, deserialize_with = "given")]
+    default_playlist_id: Option<Option<i64>>,
+    #[serde(default, deserialize_with = "given")]
+    alert_webhook_url: Option<Option<String>>,
+    alert_after_minutes: Option<i64>,
+    #[serde(default, deserialize_with = "given")]
+    menu_pin: Option<Option<String>>,
+}
+
+/// Tells `null`, which removes a value, from a missing field, which keeps it.
+fn given<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    input: D,
+) -> Result<Option<Option<T>>, D::Error> {
+    Option::deserialize(input).map(Some)
+}
+
 pub async fn update(
     State(app): State<Ctx>,
     _: Admin,
-    Input(mut input): Input<Settings>,
+    Input(change): Input<Change>,
 ) -> ApiResult<Json<Settings>> {
-    check_timezone(&input.timezone)?;
-    input.alert_webhook_url = input
-        .alert_webhook_url
-        .map(|url| url.trim().to_owned())
-        .filter(|url| !url.is_empty());
-    if input
-        .alert_webhook_url
-        .as_deref()
-        .is_some_and(|url| !webhook::is_valid(url))
-    {
-        return Err(ApiError::invalid(
-            "alert_webhook_url",
-            "Enter an address that starts with https:// or http://.",
-        ));
-    }
-    input.menu_pin = input.menu_pin.filter(|pin| !pin.is_empty());
-    if input.menu_pin.as_deref().is_some_and(|pin| {
-        !(4..=8).contains(&pin.len()) || !pin.bytes().all(|b| b.is_ascii_digit())
-    }) {
-        return Err(ApiError::invalid("menu_pin", "A PIN has 4 to 8 digits."));
-    }
-    // Displays report every minute, so anything shorter would be a false alarm.
-    if !(2..=1440).contains(&input.alert_after_minutes) {
-        return Err(ApiError::invalid(
-            "alert_after_minutes",
-            "Choose between 2 minutes and 24 hours (1440 minutes).",
-        ));
-    }
     let saved = app
         .db
         .call(move |conn| {
             let tx = conn.transaction()?;
-            if let Some(id) = input.default_playlist_id {
+            let mut new = load(&tx)?;
+            if let Some(timezone) = change.timezone {
+                new.timezone = timezone;
+            }
+            if let Some(playlist) = change.default_playlist_id {
+                new.default_playlist_id = playlist;
+            }
+            if let Some(url) = change.alert_webhook_url {
+                new.alert_webhook_url = url
+                    .map(|url| url.trim().to_owned())
+                    .filter(|url| !url.is_empty());
+            }
+            if let Some(minutes) = change.alert_after_minutes {
+                new.alert_after_minutes = minutes;
+            }
+            if let Some(pin) = change.menu_pin {
+                new.menu_pin = pin.filter(|pin| !pin.is_empty());
+            }
+
+            check_timezone(&new.timezone)?;
+            if let Some(id) = new.default_playlist_id {
                 playlists::require(&tx, "default_playlist_id", id)?;
             }
+            if new
+                .alert_webhook_url
+                .as_deref()
+                .is_some_and(|url| !webhook::is_valid(url))
+            {
+                return Err(ApiError::invalid(
+                    "alert_webhook_url",
+                    "Enter an address that starts with https:// or http://.",
+                ));
+            }
+            if new.menu_pin.as_deref().is_some_and(|pin| {
+                !(4..=8).contains(&pin.len()) || !pin.bytes().all(|b| b.is_ascii_digit())
+            }) {
+                return Err(ApiError::invalid("menu_pin", "A PIN has 4 to 8 digits."));
+            }
+            // Displays report every minute, so anything shorter would be a false alarm.
+            if !(2..=1440).contains(&new.alert_after_minutes) {
+                return Err(ApiError::invalid(
+                    "alert_after_minutes",
+                    "Choose between 2 minutes and 24 hours (1440 minutes).",
+                ));
+            }
+
             let values = [
-                ("timezone", Some(input.timezone)),
+                ("timezone", Some(new.timezone)),
                 (
                     "default_playlist_id",
-                    input.default_playlist_id.map(|id| id.to_string()),
+                    new.default_playlist_id.map(|id| id.to_string()),
                 ),
-                ("alert_webhook_url", input.alert_webhook_url),
-                ("menu_pin", input.menu_pin),
+                ("alert_webhook_url", new.alert_webhook_url),
+                ("menu_pin", new.menu_pin),
                 (
                     "alert_after_minutes",
-                    Some(input.alert_after_minutes.to_string()),
+                    Some(new.alert_after_minutes.to_string()),
                 ),
             ];
             for (key, value) in values {
