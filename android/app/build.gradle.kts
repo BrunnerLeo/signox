@@ -66,10 +66,10 @@ dependencies {
     implementation(project(":core"))
     implementation("androidx.media3:media3-exoplayer:1.11.2")
     constraints {
-        implementation("com.google.guava:guava:33.7.2-android") {
+        implementation("com.google.guava:guava:33.8.0-android") {
             because("Media3 asks for a version with GHSA-xxph-c9ww-hj94")
         }
     }
     testImplementation("junit:junit:4.13.2")
-    testImplementation("org.robolectric:robolectric:4.18")
+    testImplementation("org.robolectric:robolectric:4.18.1")
 }
