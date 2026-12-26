@@ -19,7 +19,6 @@ use crate::{
     app::{App, Ctx},
     auth::Admin,
     convert,
-    db::is_unique_violation,
     error::{ApiError, ApiResult, Id, Input},
     probe::{Probe, probe},
     util::{clean_label, hex, now_ms, secret},
@@ -124,22 +123,22 @@ pub(crate) async fn receive(
     }
     let reserve = app.config.min_free_bytes;
     let ensure_space = |needed: u64| {
-        if app.free_bytes()?.0 < needed.saturating_add(reserve) {
+        let free = app.free_bytes()?.0;
+        if free < needed.saturating_add(reserve) {
             return Err(ApiError::new(
                 StatusCode::INSUFFICIENT_STORAGE,
                 "storage_full",
                 "The server does not have enough free storage for this file.",
             ));
         }
-        Ok(())
+        Ok((free - reserve).min(8 << 20))
     };
-    ensure_space(declared.unwrap_or(0))?;
+    let mut next_space_check = ensure_space(declared.unwrap_or(0))?;
 
     let temp = TempFile(app.config.data_dir.join("tmp").join(secret()));
     let mut file = BufWriter::with_capacity(256 * 1024, tokio::fs::File::create(&temp.0).await?);
     let mut hasher = Sha256::new();
     let mut size = 0u64;
-    let mut next_space_check = 64 << 20;
     let mut stream = body.into_data_stream();
     loop {
         let chunk = match tokio::time::timeout(CHUNK_TIMEOUT, stream.next()).await {
@@ -158,14 +157,18 @@ pub(crate) async fn receive(
             return Err(too_large());
         }
         if size > next_space_check {
-            ensure_space(0)?;
-            next_space_check = size + (64 << 20);
+            file.flush().await?;
+            let before = size - chunk.len() as u64;
+            next_space_check = before + ensure_space(chunk.len() as u64)?;
         }
         hasher.update(&chunk);
         file.write_all(&chunk).await?;
     }
     file.flush().await?;
     file.into_inner().sync_all().await?;
+    // Unknown-length and concurrent uploads can run out of space even if
+    // the initial check succeeded. Do not publish a file inside the reserve.
+    ensure_space(0)?;
     Ok((temp, size, hex(&hasher.finalize())))
 }
 
@@ -231,12 +234,49 @@ pub async fn upload(
     let info = probed.map_err(|refusal| unsupported(refusal.message))?;
 
     let target = app.media_path(&sha256);
+    // Verify an apparent duplicate off the database lock. Uploading the same
+    // bytes again is also the repair path for a lost or corrupted file.
+    let check = target.clone();
+    let expected = sha256.clone();
+    let damaged = tokio::task::spawn_blocking(move || -> std::io::Result<bool> {
+        match std::fs::symlink_metadata(&check) {
+            Ok(meta) => Ok(!meta.is_file() || meta.len() != size || hash_file(&check)? != expected),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(error),
+        }
+    })
+    .await
+    .map_err(ApiError::internal)??;
     let media = app
         .db
         .change(admin, "Uploaded media", None, move |conn| {
-            store(conn, &temp, &target, &name, size, &sha256, &info)
+            let tx = conn.transaction()?;
+            let id = tx
+                .query_row("SELECT id FROM media WHERE sha256 = ?1", [&sha256], |r| {
+                    r.get(0)
+                })
+                .optional()?;
+            let media = if let Some(id) = id {
+                let existing = find(&tx, id)?;
+                if !damaged && target.try_exists()? {
+                    return Err(ApiError::conflict(
+                        "duplicate_media",
+                        format!(
+                            "This file is already in the library as “{}”.",
+                            existing.name
+                        ),
+                    ));
+                }
+                existing
+            } else {
+                insert(&tx, &name, size, &sha256, &info)?
+            };
+            publish(&temp, &target)?;
+            tx.commit()?;
+            Ok(media)
         })
         .await?;
+    app.changed();
     Ok((StatusCode::CREATED, Json(Uploaded { media, converted })))
 }
 
@@ -262,46 +302,32 @@ fn hash_file(path: &Path) -> std::io::Result<String> {
     Ok(hex(&hasher.finalize()))
 }
 
-fn store(
-    conn: &mut Connection,
-    temp: &TempFile,
-    target: &Path,
+fn insert(
+    conn: &Connection,
     name: &str,
     size: u64,
     sha256: &str,
     info: &Probe,
 ) -> ApiResult<Media> {
-    let tx = conn.transaction()?;
-    let inserted = tx.execute(
+    conn.execute(
         "INSERT INTO media (name, kind, mime, size, sha256, width, height, duration_ms, codec, created_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
         params![
             name, info.kind, info.mime, size as i64, sha256, info.width, info.height,
             info.duration_ms, info.codec, now_ms()
         ],
-    );
-    if let Err(e) = inserted {
-        if !is_unique_violation(&e) {
-            return Err(e.into());
-        }
-        let existing: String =
-            tx.query_row("SELECT name FROM media WHERE sha256 = ?1", [sha256], |r| {
-                r.get(0)
-            })?;
-        return Err(ApiError::conflict(
-            "duplicate_media",
-            format!("This file is already in the library as “{existing}”."),
-        ));
-    }
-    let media = find(&tx, tx.last_insert_rowid())?;
+    )?;
+    find(conn, conn.last_insert_rowid())
+}
+
+fn publish(temp: &TempFile, target: &Path) -> ApiResult<()> {
     // The file must be in place before the row is committed. A crash between
     // the two leaves an unreferenced file, never a row without a file.
     std::fs::rename(&temp.0, target)?;
     if let Some(dir) = target.parent() {
         std::fs::File::open(dir)?.sync_all()?;
     }
-    tx.commit()?;
-    Ok(media)
+    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -438,11 +464,16 @@ pub async fn set_thumbnail(
         ));
     }
     let path = app.thumb_path(id);
+    let temp = TempFile(app.config.data_dir.join("tmp").join(secret()));
+    let mut file = tokio::fs::File::create_new(&temp.0).await?;
+    file.write_all(&data).await?;
+    file.sync_all().await?;
+    drop(file);
     app.db
         .call(move |c| {
             admin.check(c)?;
             find(c, id)?;
-            std::fs::write(path, data)?;
+            publish(&temp, &path)?;
             c.execute("UPDATE media SET has_thumb = 1 WHERE id = ?1", [id])?;
             Ok(StatusCode::NO_CONTENT)
         })

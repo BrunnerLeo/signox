@@ -54,7 +54,9 @@ Upload errors: `409 duplicate_media`, `413 too_large`, `422 unsupported_media`,
 `507 storage_full`. The answer to an upload has `"converted": true` if the
 server stored the file as H.264 because the original does not play. That
 happens only with ffmpeg on the server, and the answer then comes when the
-conversion is done.
+conversion is done. Re-uploading the original bytes of a missing or damaged
+file repairs it in place with a 201 response. Its ID, name and playlist
+references stay the same. A healthy duplicate still returns 409.
 
 ```sh
 curl -b cookies -H 'X-Signox-Request: 1' --data-binary @promo.mp4 \

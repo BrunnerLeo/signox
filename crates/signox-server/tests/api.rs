@@ -643,6 +643,46 @@ async fn uploads_without_a_declared_length_are_limited_too() {
 }
 
 #[tokio::test]
+async fn reupload_repairs_lost_or_damaged_content_without_breaking_playlists() {
+    let cms = Cms::new().await;
+    let original = fixture("red-2s.mp4");
+    let media = cms
+        .upload("Main%20video", original.clone())
+        .await
+        .expect(201)
+        .json();
+    let id = media["id"].as_i64().unwrap();
+    cms.playlist("Lobby", &[id]).await;
+    let file = cms
+        .app
+        .config
+        .data_dir
+        .join("media")
+        .join(media["sha256"].as_str().unwrap());
+    std::fs::remove_file(&file).unwrap();
+    cms.get(&format!("/api/media/{id}/content"))
+        .await
+        .error(404, "file_missing");
+    for damage in [None, Some(vec![0; 1]), Some(vec![0; original.len()])] {
+        if let Some(bad) = damage {
+            std::fs::write(&file, bad).unwrap();
+        }
+        let repaired = cms
+            .upload("Other%20name", original.clone())
+            .await
+            .expect(201)
+            .json();
+        assert_eq!(repaired["id"], id);
+        assert_eq!(repaired["name"], "Main video");
+        assert_eq!(repaired["used_in"], json!(["Lobby"]));
+        assert_eq!(std::fs::read(&file).unwrap(), original);
+    }
+    cms.upload("duplicate", original)
+        .await
+        .error(409, "duplicate_media");
+}
+
+#[tokio::test]
 async fn uploads_respect_the_storage_reserve() {
     let cms = Cms::with(|c| c.min_free_bytes = u64::MAX / 2).await;
     cms.upload("a.mp4", fixture("red-2s.mp4"))
