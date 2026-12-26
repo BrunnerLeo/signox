@@ -21,3 +21,4 @@ build/
 /.claude/
 /tls/
 /secrets/
+__pycache__/

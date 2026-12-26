@@ -5,7 +5,18 @@ from pathlib import Path
 import runpy
 import sys
 from unittest.mock import patch
+from process_usage import parse_proc, parse_ps, usage
+import os
 
+
+assert parse_ps("2048 00:00:01") == (2, 1)
+assert parse_ps("4096 1-02:03:04") == (4, 93784)
+assert parse_ps("3072 0:01.04") == (3, 1.04)
+fields = ["S"] + ["0"] * 21
+fields[11], fields[12], fields[21] = "6", "11", "512"
+assert parse_proc("42 (name ) test) " + " ".join(fields), 100, 4096) == (2, 0.17)
+assert usage(os.getpid())[0] > 0
+print("Process memory and CPU counters passed")
 
 readinto = HTTPResponse.readinto
 

@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Measures the CMS release binary: memory, CPU time and throughput.
 
-Starts its own server on a temporary directory. Needs only Python and ps.
+Starts its own server on a temporary directory. Reads /proc on Linux and ps elsewhere.
     python3 scripts/measure.py [MiB to transfer, default 1024]
 """
 from concurrent.futures import ThreadPoolExecutor
 import http.client, json, os, socket, subprocess, sys, tempfile, threading, time
+from process_usage import usage
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MB = 1024 * 1024
@@ -14,14 +15,6 @@ if SIZE < 1:
     sys.exit("Use a positive number of MiB.")
 DEVICES = 50
 PASSWORD = os.urandom(12).hex()
-
-
-def usage(pid):
-    rss, cpu = subprocess.check_output(["ps", "-o", "rss=,time=", "-p", str(pid)], text=True).split()
-    seconds = 0.0
-    for part in cpu.replace("-", ":").split(":"):
-        seconds = seconds * 60 + float(part)
-    return int(rss) / 1024, seconds
 
 
 class Peak(threading.Thread):
