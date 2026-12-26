@@ -179,6 +179,42 @@ class StoresTest {
     }
 
     @Test
+    fun `a stalled disk read does not block another clip or delete a replacement`() {
+        val small = mediaOf(2, byteArrayOf(123))
+        store.download(small, source(byteArrayOf(123)))
+        store.file(media).writeBytes(ByteArray(data.size))
+        val reading = CountDownLatch(1)
+        val resume = CountDownLatch(1)
+        val slow = FutureTask {
+            store.verify(media) { file ->
+                file.inputStream().also {
+                    reading.countDown()
+                    resume.await(15, TimeUnit.SECONDS)
+                }
+            }
+        }
+        Thread(slow).start()
+        try {
+            assertTrue(reading.await(5, TimeUnit.SECONDS))
+            val repair = FutureTask {
+                assertTrue(store.verify(small))
+                val oldDate = store.file(media).lastModified()
+                store.download(media, source(data))
+                // Even with the same length and file timestamp the first
+                // reader must not use a stale verdict against the new file.
+                assertTrue(store.file(media).setLastModified(oldDate))
+            }
+            Thread(repair).start()
+            repair.get(2, TimeUnit.SECONDS)
+            assertFalse(slow.isDone)
+        } finally {
+            resume.countDown()
+        }
+        assertTrue(slow.get(5, TimeUnit.SECONDS))
+        assertTrue(store.verify(media))
+    }
+
+    @Test
     fun `cleaning keeps needed files and their partial downloads`() {
         val other = mediaOf(2, data + 1)
         store.download(media, source(data))

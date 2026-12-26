@@ -130,8 +130,10 @@ the player process has restarted. A short in-memory record of verified files
 avoids reading the entire library on each retry. A transient read failure
 stops activation and leaves the file in place. Cache cleanup and the final
 download rename run under the same lock on background workers. The writer
-releases that lock for network reads so a slow transfer cannot stall playback
-recovery. Cleanup can cancel the writer before it publishes a discarded file.
+releases that lock for network reads and file hashing so a slow transfer or
+large disk read cannot stall recovery of another clip. A verification applies
+only to the same file generation. Cleanup can cancel the writer before it
+publishes a discarded file.
 
 This is deliberately all-or-nothing. If one new file cannot be stored, the
 display stays with its old content and reports why.

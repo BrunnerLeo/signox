@@ -44,10 +44,10 @@ class MediaStore(
     fun remainingBytes(media: Media): Long =
         media.size - partial(media).length().coerceAtMost(media.size)
 
-    // On the sync thread only. A complete file left by another process or
-    // changed on disk needs a hash check before activating a replacement.
-    // Avoid re-reading unchanged videos for every change or network retry.
-    private val checked = ConcurrentHashMap<String, Long>()
+    // Publication replaces this object, even on filesystems where two
+    // versions of a file can have exactly the same timestamp and length.
+    private class Check(@Volatile var verifiedAt: Long = 0)
+    private val checked = ConcurrentHashMap<String, Check>()
     // At most one writer owns a .part file. Never hold the publication lock
     // (this) while waiting for the network. A disconnect can cancel this
     // transfer immediately without allowing a second writer to reuse its path.
@@ -57,7 +57,7 @@ class MediaStore(
     fun checkCached(media: Media): Boolean {
         if (!has(media)) return false
         val modified = file(media).lastModified()
-        if (modified > 0 && checked[media.sha256] == modified) return true
+        if (modified > 0 && checked[media.sha256]?.verifiedAt == modified) return true
         return verify(media)
     }
 
@@ -111,7 +111,7 @@ class MediaStore(
         synchronized(this) {
             requireCurrent(media)
             if (!part.renameTo(file(media))) throw IOException("Cannot store ${media.name}")
-            checked[media.sha256] = file(media).lastModified()
+            checked[media.sha256] = Check(file(media).lastModified())
         }
     }
 
@@ -145,21 +145,38 @@ class MediaStore(
 
     /** Delete only after a completed digest proves corruption. A transient
      * I/O failure instead aborts this sync and leaves the current file alone. */
-    @Synchronized
-    fun verify(media: Media): Boolean {
+    fun verify(media: Media, open: (File) -> InputStream = File::inputStream): Boolean {
         val file = file(media)
-        if (!file.exists()) return false
-        val digest = MessageDigest.getInstance("SHA-256")
-        val modified = file.lastModified()
-        checked.remove(media.sha256)
-        digest.update(file, file.length())
-        val intact = digest.digest().hex() == media.sha256
-        if (intact) {
-            checked[media.sha256] = modified
-        } else if (!file.delete() && file.exists()) {
-            throw IOException("Cannot remove damaged file ${media.name}")
+        while (true) {
+            val modified: Long
+            val size: Long
+            val check = synchronized(this) {
+                if (!file.exists()) return false
+                modified = file.lastModified()
+                size = file.length()
+                checked.getOrPut(media.sha256) { Check() }.also { it.verifiedAt = 0 }
+            }
+            // A large disk read must not stop another clip from recovering.
+            val digest = MessageDigest.getInstance("SHA-256")
+            digest.update(file, size, open)
+            val intact = digest.digest().hex() == media.sha256
+            synchronized(this) {
+                if (checked[media.sha256] === check) {
+                    if (modified != file.lastModified() || size != file.length()) {
+                        throw IOException("The cached file changed during verification")
+                    }
+                    if (intact) {
+                        check.verifiedAt = modified
+                    } else {
+                        checked.remove(media.sha256)
+                        if (!file.delete() && file.exists()) throw IOException("Cannot remove damaged file ${media.name}")
+                    }
+                    return intact
+                }
+                // Cleanup or publication replaced the file. Discard this
+                // result and check what is now at the path.
+            }
         }
-        return intact
     }
 
     /** Invalidate an unwanted writer under the same lock as publication. */
@@ -177,8 +194,8 @@ class MediaStore(
         const val PARTIAL = ".part"
         const val BUFFER = 128 * 1024
 
-        fun MessageDigest.update(file: File, length: Long) {
-            file.inputStream().use { input ->
+        fun MessageDigest.update(file: File, length: Long, open: (File) -> InputStream = File::inputStream) {
+            open(file).use { input ->
                 val buffer = ByteArray(BUFFER)
                 var left = length
                 while (left > 0) {
