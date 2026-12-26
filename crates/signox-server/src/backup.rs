@@ -222,31 +222,88 @@ pub fn create(data_dir: &Path, target: &Path) -> Outcome<usize> {
 }
 
 fn snapshot(data_dir: &Path, target: &Path, rotating: bool) -> Outcome<usize> {
+    snapshot_with(data_dir, target, rotating, || {})
+}
+
+// On a failed copy, distinguish a concurrent deletion from corruption.
+// Check the missing file's own row. An unrelated heartbeat or upload is
+// never a reason to run a second, potentially very large, backup.
+fn withdrawn(data: &Path, copy: &Path) -> Outcome<bool> {
+    let live = data.join("signox.db");
+    let conn =
+        Connection::open_with_flags(&live, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(at(&live))?;
+    for asset in contents(copy)? {
+        let media = data.join("media").join(&asset.hash);
+        let thumb = data.join("thumbs").join(format!("{}.jpg", asset.id));
+        if media.try_exists().map_err(at(&media))?
+            && (!asset.has_thumb || thumb.try_exists().map_err(at(&thumb))?)
+        {
+            continue;
+        }
+        let referenced: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM media WHERE id = ?1 AND sha256 = ?2)",
+                rusqlite::params![asset.id, asset.hash],
+                |r| r.get(0),
+            )
+            .map_err(at(&live))?;
+        if !referenced {
+            return Ok(true);
+        }
+    }
+    if let Some(app) = player_app(copy)? {
+        let apk = data.join("app").join(format!("{}.apk", app.sha256));
+        if !apk.try_exists().map_err(at(&apk))? {
+            return Ok(player_app(&live)?.is_none_or(|current| current.sha256 != app.sha256));
+        }
+    }
+    Ok(false)
+}
+
+fn snapshot_with(
+    data_dir: &Path,
+    target: &Path,
+    rotating: bool,
+    mut after_vacuum: impl FnMut(),
+) -> Outcome<usize> {
     let _guard = online_access(data_dir)?;
     if target.try_exists().map_err(at(target))? || target.is_symlink() {
         return Err(format!("{} already exists", target.display()));
     }
-    let partial = Staging::new(target)?;
-    if rotating {
-        fs::File::create(partial.0.join(ROTATING)).map_err(at(&partial.0))?;
-    }
     let source = data_dir.join("signox.db");
-    let copy = partial.0.join("signox.db");
-    Connection::open_with_flags(&source, OpenFlags::SQLITE_OPEN_READ_WRITE)
-        .and_then(|c| {
-            c.busy_timeout(std::time::Duration::from_secs(30))?;
-            c.pragma_update(None, "temp_store", "MEMORY")?;
-            c.execute("VACUUM INTO ?1", [copy.to_string_lossy()])
-        })
-        .map_err(at(&source))?;
-    // Sign-ins have no place in an archive.
-    Connection::open(&copy)
-        .and_then(|c| {
-            c.execute_batch("PRAGMA secure_delete=ON; DELETE FROM sessions; DELETE FROM pairings;")
-        })
-        .map_err(at(&copy))?;
+    let mut retried = false;
+    let (partial, copy, count) = loop {
+        let partial = Staging::new(target)?;
+        if rotating {
+            fs::File::create(partial.0.join(ROTATING)).map_err(at(&partial.0))?;
+        }
+        let copy = partial.0.join("signox.db");
+        Connection::open_with_flags(&source, OpenFlags::SQLITE_OPEN_READ_WRITE)
+            .and_then(|c| {
+                c.busy_timeout(std::time::Duration::from_secs(30))?;
+                c.pragma_update(None, "temp_store", "MEMORY")?;
+                c.execute("VACUUM INTO ?1", [copy.to_string_lossy()])
+            })
+            .map_err(at(&source))?;
+        // Sign-ins have no place in an archive.
+        Connection::open(&copy)
+            .and_then(|c| {
+                c.execute_batch(
+                    "PRAGMA secure_delete=ON; DELETE FROM sessions; DELETE FROM pairings;",
+                )
+            })
+            .map_err(at(&copy))?;
 
-    let count = process_files(data_dir, Some(&partial.0))?;
+        after_vacuum();
+        match process_files(data_dir, Some(&partial.0)) {
+            Ok(count) => break (partial, copy, count),
+            Err(err) if !withdrawn(data_dir, &copy).unwrap_or(false) => return Err(err),
+            Err(_) if retried => {
+                return Err("Content changed during backup twice. Retry the backup.".into());
+            }
+            Err(_) => retried = true,
+        }
+    };
     // Rotation may remove the previous snapshot immediately after this call.
     // Flush directory entries as well as file contents before returning.
     sync(&copy)?;
@@ -347,4 +404,97 @@ pub fn rotate(data: &Path, target: &Path, keep: usize) -> Outcome<usize> {
     }
     sync(root)?;
     Ok(count)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::util::sha256_hex;
+    use tempfile::tempdir;
+
+    fn fixture(root: &Path) -> (Connection, PathBuf, PathBuf) {
+        let live = root.join("live");
+        fs::create_dir_all(live.join("media")).unwrap();
+        fs::create_dir(live.join("app")).unwrap();
+        let db = live.join("signox.db");
+        Db::open(&db).unwrap();
+        let conn = Connection::open(db).unwrap();
+        let hash = sha256_hex(b"data");
+        let file = live.join("media").join(&hash);
+        fs::write(&file, b"data").unwrap();
+        conn.execute(
+            "INSERT INTO media(name, kind, mime, size, sha256, created_at)
+            VALUES ('poster.png', 'image', 'image/png', 4, ?1, 0)",
+            [&hash],
+        )
+        .unwrap();
+        let apk = live.join("app").join(format!("{hash}.apk"));
+        fs::write(&apk, b"data").unwrap();
+        let offer = serde_json::json!({"sha256":hash,"name":"player.apk","size":4,"uploaded_at":1});
+        conn.execute(
+            "INSERT INTO settings VALUES ('player_app', ?1)",
+            [offer.to_string()],
+        )
+        .unwrap();
+        (conn, file, apk)
+    }
+
+    #[test]
+    fn an_online_backup_retries_when_a_referenced_file_was_removed() {
+        for remove_apk in [false, true] {
+            let root = tempdir().unwrap();
+            let (conn, file, apk) = fixture(root.path());
+            let target = root.path().join("archive");
+            let mut attempts = 0;
+            let count = snapshot_with(&root.path().join("live"), &target, true, || {
+                attempts += 1;
+                if attempts == 1 {
+                    if remove_apk {
+                        conn.execute("DELETE FROM settings WHERE key='player_app'", [])
+                            .unwrap();
+                        fs::remove_file(&apk).unwrap();
+                    } else {
+                        conn.execute("DELETE FROM media", []).unwrap();
+                        fs::remove_file(&file).unwrap();
+                    }
+                }
+            })
+            .unwrap();
+            assert_eq!(attempts, 2);
+            assert_eq!(count, usize::from(remove_apk));
+            assert_eq!(verify(&target).unwrap(), count);
+            assert_eq!(fs::read_dir(root.path()).unwrap().count(), 2);
+        }
+    }
+
+    #[test]
+    fn an_online_backup_limits_retries_and_distinguishes_damage() {
+        let root = tempdir().unwrap();
+        let (conn, file, apk) = fixture(root.path());
+        let target = root.path().join("archive");
+        let live = root.path().join("live");
+        fs::write(&file, b"bad!").unwrap();
+        let mut attempts = 0;
+        let err = snapshot_with(&live, &target, true, || attempts += 1).unwrap_err();
+        assert!(err.contains("damaged"), "{err}");
+        assert_eq!(attempts, 1);
+        fs::write(&file, b"data").unwrap();
+        attempts = 0;
+        let err = snapshot_with(&live, &target, true, || {
+            attempts += 1;
+            if attempts == 1 {
+                conn.execute("DELETE FROM media", []).unwrap();
+                fs::remove_file(&file).unwrap();
+            } else {
+                conn.execute("DELETE FROM settings WHERE key='player_app'", [])
+                    .unwrap();
+                fs::remove_file(&apk).unwrap();
+            }
+        })
+        .unwrap_err();
+        assert!(err.contains("changed during backup"), "{err}");
+        assert_eq!(attempts, 2);
+        assert!(!target.exists());
+        assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
+    }
 }

@@ -146,6 +146,10 @@ location / {
 
 A backup is a directory with a consistent copy of the database, all media and
 the APK for the players, each file verified by its SHA-256. The CMS keeps running meanwhile.
+If an administrator deletes a file or withdraws an APK between the database
+snapshot and the file copy, the backup starts over once. A second such
+change or a damaged file stops the backup and leaves previous snapshots
+in place. Retry after the changes finish.
 
 ```sh
 scripts/backup.sh             # writes backups/signox-<time>, keeps the last 14
