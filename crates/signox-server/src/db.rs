@@ -126,6 +126,45 @@ mod tests {
     use crate::activity;
 
     #[test]
+    fn released_migrations_are_immutable_and_upgrade_from_every_version() {
+        // Digests are of the exact SQLite statements distributed in v0.2.0.
+        let released = [
+            "b83e3937d3d08e1caf9b7286bf78a5b4e23326ea03b1320430b83908be399896",
+            "67732bb8c6c211d43145003750069693e1a1bb4275548f7f304f1b9308c60660",
+            "85d0dfc88d3b3fb8b9d46b17b92782dc58f5cc5891bddfad61e474f218623d6b",
+            "12be9cfcdc0f36e5f548cb958242845fdf5ac1eb63945d49665a45fd959674fe",
+        ];
+        for (i, digest) in released.iter().enumerate() {
+            assert_eq!(
+                crate::util::sha256_hex(MIGRATIONS[i].as_bytes()),
+                *digest,
+                "migration {}",
+                i + 1
+            );
+            let mut conn = Connection::open_in_memory().unwrap();
+            for sql in &MIGRATIONS[..=i] {
+                conn.execute_batch(sql).unwrap();
+            }
+            conn.pragma_update(None, "user_version", (i + 1) as i64)
+                .unwrap();
+            conn.execute(
+                "INSERT INTO devices(name,created_at) VALUES ('Lobby',1)",
+                [],
+            )
+            .unwrap();
+            assert!(Db::matches_schema(&conn, i + 1).unwrap());
+            prepare(&mut conn).unwrap();
+            assert!(Db::matches_schema(&conn, MIGRATIONS.len()).unwrap());
+            assert_eq!(
+                conn.query_row("SELECT name FROM devices WHERE id=1", [], |r| r
+                    .get::<_, String>(0))
+                    .unwrap(),
+                "Lobby"
+            );
+        }
+    }
+
+    #[test]
     fn upgrading_preserves_previous_data_and_bounds_the_activity_history() {
         let mut conn = Connection::open_in_memory().unwrap();
         for sql in &MIGRATIONS[..3] {

@@ -5,6 +5,7 @@ import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
 import org.json.JSONException
+import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -16,6 +17,18 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
 class StoresTest {
+    @Test
+    fun `the original CMS manifest still plays without optional update and menu fields`() {
+        val data = File(System.getenv("SIGNOX_TESTDATA"), "device-v0.1.0.json").readText()
+        val manifest = Manifest.parse("original", JSONObject(data).getJSONObject("manifest").toString())
+        assertNull(manifest.app)
+        assertNull(manifest.menuPin)
+        assertEquals(1L, manifest.defaultPlaylist)
+        assertEquals(1L, manifest.schedules.single().playlistId)
+        assertEquals(listOf(1L, 2L), manifest.playlists.getValue(1L).items.map { it.mediaId })
+        assertEquals("red-2s.mp4", manifest.media.getValue(2L).name)
+    }
+
     @get:Rule
     val temp = TemporaryFolder()
 

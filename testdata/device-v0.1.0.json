@@ -1,0 +1,30 @@
+{
+  "pairing": { "code": "ABC234", "secret": "example", "expires_in_ms": 600000 },
+  "pending": { "status": "pending" },
+  "paired": { "status": "paired", "device_id": 1, "name": "TV" },
+  "manifest": {
+    "device": { "id": 1, "name": "TV", "timezone": "UTC", "rotation": 0, "volume": 50 },
+    "default_playlist": 1,
+    "playlists": [{
+      "id": 1, "name": "Lobby",
+      "items": [
+        { "media_id": 1, "duration_ms": 10000, "fit": "contain" },
+        { "media_id": 2, "duration_ms": null, "fit": "contain" }
+      ]
+    }],
+    "schedules": [{
+      "id": 1, "playlist_id": 1, "priority": 10,
+      "rule": { "kind": "weekly", "days": [1,2,3,4,5,6,7], "start_time": "00:00", "end_time": "00:00", "valid_from": null, "valid_until": null }
+    }],
+    "media": [
+      { "id": 1, "name": "poster.png", "kind": "image", "mime": "image/png", "size": 1550, "sha256": "be75e2f8b4609967f455338e20fa6e991019f95894cee72d2be84d2de5684018" },
+      { "id": 2, "name": "red-2s.mp4", "kind": "video", "mime": "video/mp4", "size": 12775, "sha256": "f82166caefd2c3c73c9286baf4d2563f51ff708d83269df3210cab9a3ca34776" }
+    ]
+  },
+  "status": {
+    "app_version": "0.1.0", "os_version": "14", "revision": null, "playback": "playing",
+    "playlist_id": 1, "schedule_id": 1, "media_id": 1,
+    "cache_bytes": 14325, "free_bytes": 1048576000, "pending_bytes": 0, "sync_error": null,
+    "clock_ms": 1767225600000, "events": []
+  }
+}

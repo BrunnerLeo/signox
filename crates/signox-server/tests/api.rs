@@ -1162,6 +1162,173 @@ async fn revocation_during_a_slow_status_upload_rejects_the_body() {
 }
 
 #[tokio::test]
+async fn original_player_contract_is_still_supported() {
+    // Allow extra keys but require old keys (including nulls) and values.
+    fn contains(actual: &Value, expected: &Value) {
+        match expected {
+            Value::Object(entries) => {
+                for (key, value) in entries {
+                    contains(
+                        actual.get(key).unwrap_or_else(|| panic!("missing {key}")),
+                        value,
+                    );
+                }
+            }
+            Value::Array(items) => {
+                let values = actual.as_array().unwrap();
+                assert_eq!(values.len(), items.len());
+                for (value, wanted) in values.iter().zip(items) {
+                    contains(value, wanted);
+                }
+            }
+            _ => assert_eq!(actual, expected),
+        }
+    }
+
+    let contract: Value =
+        serde_json::from_str(include_str!("../../../testdata/device-v0.1.0.json")).unwrap();
+    let cms = Cms::new().await;
+    let mut offer = cms
+        .call("POST", "/api/device/pairing", json!({"model":"TV"}))
+        .await
+        .expect(201)
+        .json();
+    let token = offer["secret"].as_str().unwrap().to_string();
+    let code = offer["code"].as_str().unwrap().to_string();
+    assert_eq!(token.len(), 64);
+    assert_eq!(code.len(), 6);
+    for key in ["secret", "code"] {
+        offer[key] = contract["pairing"][key].clone();
+    }
+    contains(&offer, &contract["pairing"]);
+    let poll = "/api/device/pairing/poll";
+    contains(
+        &cms.call("POST", poll, json!({"secret":token}))
+            .await
+            .expect(200)
+            .json(),
+        &contract["pending"],
+    );
+    cms.call(
+        "POST",
+        "/api/devices/pair",
+        json!({"code":code,"name":"TV"}),
+    )
+    .await
+    .expect(201);
+    contains(
+        &cms.call("POST", poll, json!({"secret":token}))
+            .await
+            .expect(200)
+            .json(),
+        &contract["paired"],
+    );
+    let image = cms.media("poster.png").await;
+    let video = cms.media("red-2s.mp4").await;
+    let playlist = cms.playlist("Lobby", &[image, video]).await;
+    cms.assign(1, Some(playlist)).await;
+    cms.call("POST", "/api/schedules", weekly(playlist))
+        .await
+        .expect(201);
+    contains(
+        &cms.device(&token, "/api/device/manifest", &[])
+            .await
+            .expect(200)
+            .json(),
+        &contract["manifest"],
+    );
+    let request = Request::post("/api/device/status")
+        .header("authorization", format!("Bearer {token}"))
+        .header("content-type", "application/json")
+        .body(contract["status"].to_string().into())
+        .unwrap();
+    send(&cms.router, request).await.expect(204);
+}
+
+/// A plain GET cannot catch a handler that committed a change without
+/// notifying the displays already waiting for that change.
+async fn while_waiting(
+    cms: &Cms,
+    token: &str,
+    change: impl Future<Output = Reply>,
+    expected: u16,
+) -> (Value, Value) {
+    let before = cms
+        .device(token, "/api/device/manifest", &[])
+        .await
+        .expect(200);
+    let etag = before.headers["etag"].to_str().unwrap();
+    let headers = [("if-none-match", etag)];
+    let poll = cms.device(token, "/api/device/manifest?wait=30", &headers);
+    let act = async {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        change.await.expect(expected).json()
+    };
+    let (after, result) =
+        tokio::time::timeout(Duration::from_secs(5), async { tokio::join!(poll, act) })
+            .await
+            .expect("waiting player was not notified");
+    let after = after.expect(200);
+    assert_ne!(after.headers["etag"], etag);
+    (after.json(), result)
+}
+
+#[tokio::test]
+async fn schedules_and_group_membership_wake_waiting_players() {
+    let cms = Cms::new().await;
+    let (id, token) = cms.pair("Group member").await;
+    let media = cms.media("poster.png").await;
+    let mut rule = weekly(cms.playlist("Poster", &[media]).await);
+    let members = json!({"name":"Front","device_ids":[id]});
+    let group = cms
+        .call("POST", "/api/groups", members.clone())
+        .await
+        .expect(201)
+        .json();
+    let group_path = format!("/api/groups/{}", group["id"]);
+    rule["all_devices"] = false.into();
+    rule["group_ids"] = json!([group["id"]]);
+    let (manifest, created) = while_waiting(
+        &cms,
+        &token,
+        cms.call("POST", "/api/schedules", rule.clone()),
+        201,
+    )
+    .await;
+    assert_eq!(manifest["schedules"].as_array().unwrap().len(), 1);
+    let path = format!("/api/schedules/{}", created["id"]);
+    rule["priority"] = 76.into();
+    for (method, url, body, count) in [
+        ("PUT", &path, rule, 1),
+        ("PATCH", &path, json!({"enabled":false}), 0),
+        ("PATCH", &path, json!({"enabled":true}), 1),
+        (
+            "PUT",
+            &group_path,
+            json!({"name":"Front","device_ids":[]}),
+            0,
+        ),
+        ("PUT", &group_path, members, 1),
+        ("DELETE", &group_path, Value::Null, 0),
+        (
+            "PUT",
+            &path,
+            weekly(created["playlist_id"].as_i64().unwrap()),
+            1,
+        ),
+        ("DELETE", &path, Value::Null, 0),
+    ] {
+        let status = if method == "DELETE" { 204 } else { 200 };
+        let (manifest, _) = while_waiting(&cms, &token, cms.call(method, url, body), status).await;
+        assert_eq!(
+            manifest["schedules"].as_array().unwrap().len(),
+            count,
+            "{method} {url}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn long_polling_answers_on_change_revocation_and_shutdown() {
     let cms = Cms::new().await;
     let (id, token) = cms.pair("TV").await;
@@ -1929,7 +2096,8 @@ async fn an_update_can_be_tried_on_one_display_before_rollout() {
         .unwrap();
     send(&cms.router, post_status).await.expect(204);
     promote(&json!("stale")).await.error(409, "offer_changed");
-    let all = promote(&allowed["revision"]).await.expect(200).json();
+    let (rolled_out, all) = while_waiting(&cms, &second, promote(&allowed["revision"]), 200).await;
+    assert_eq!(rolled_out["app"], manifest["app"]);
     assert_eq!(all["displays"], 2);
     assert_eq!(all["installed"], 1);
     assert_eq!(all["sha256"], allowed["sha256"]);
@@ -1951,6 +2119,14 @@ async fn an_update_can_be_tried_on_one_display_before_rollout() {
         .await
         .error(409, "offer_changed");
     assert_eq!(cms.get("/api/player-app").await.json(), all);
+    let (removed, _) = while_waiting(
+        &cms,
+        &second,
+        cms.call("DELETE", "/api/player-app", Value::Null),
+        204,
+    )
+    .await;
+    assert!(removed.get("app").is_none());
 }
 
 #[tokio::test]

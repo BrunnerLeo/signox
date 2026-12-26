@@ -123,7 +123,7 @@ Groups, alerts, the menu PIN, app updates and video conversion were added on
 - The webhook client delivered to a local receiver in the tests and verified a
   real certificate in the test that needs the internet.
 
-The 0.1.0 tests used a stand-in for ffmpeg. The [0.2.0 release checks](release-0.2.0.md)
+The 0.1.0 tests used a stand-in for ffmpeg. The [0.2.0 release checks](../BENCHMARK_REPORT.md)
 include a conversion with the actual encoder. A real chat service, the
 `with-ffmpeg` image and updates on physical televisions remain untested.
 
