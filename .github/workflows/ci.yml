@@ -33,6 +33,8 @@ jobs:
       - run: cargo fmt --check
       - name: Server, dashboard and player
         run: scripts/check.sh
+      - name: Dashboard in Chrome
+        run: cd web && npm run test:browser
       - name: License texts are up to date
         run: python3 scripts/licenses.py --check
       - name: Release APK (unsigned)

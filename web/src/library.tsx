@@ -102,9 +102,9 @@ function MediaBrowser({ list, open }: { list: Media[]; open: (item: Media) => vo
         </select>
         <select value={filter.sort} aria-label="Sort files"
           onChange={(e) => set({ ...filter, sort: e.currentTarget.value as LibraryFilter["sort"] })}>
-          <option value="recent">Newest first</option>
+          <option value="recent">Newest</option>
           <option value="name">Name</option>
-          <option value="size">Largest first</option>
+          <option value="size">Largest</option>
         </select>
         <label><input type="checkbox" checked={filter.unused}
           onChange={(e) => set({ ...filter, unused: e.currentTarget.checked })} /> Unused only</label>

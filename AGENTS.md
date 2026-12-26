@@ -11,6 +11,7 @@ for the structure.
 | Rust tests | `cargo test` |
 | Dashboard | `cd web && npm ci && npm test && npm run build` |
 | Dashboard with live reload | `npm run dev` in `web`, with the CMS on port 8080 |
+| Responsive dashboard in Chrome | `cd web && npm run test:browser` after building the debug server and dashboard. Uses installed Chrome or `CHROME_BIN` |
 | Run the CMS | `cargo run -p signox-server` (reads `SIGNOX_*`) |
 | Player tests, lint, APKs | `cd android && ./gradlew :core:test :app:testDebugUnitTest :app:lintRelease :app:assembleDebug :app:assembleRelease` |
 | Deployment test | `scripts/smoke-test.sh native` or `docker` |

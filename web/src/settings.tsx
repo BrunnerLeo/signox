@@ -189,6 +189,7 @@ function Updates() {
               class="unseen"
               type="file"
               accept=".apk,application/vnd.android.package-archive"
+              aria-label="Player APK"
               tabIndex={-1}
               aria-hidden="true"
               onChange={(e) => {

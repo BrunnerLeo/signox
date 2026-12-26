@@ -8,6 +8,7 @@
     "dev": "vite",
     "check": "tsc --noEmit",
     "test": "vitest run",
+    "test:browser": "node --test tests/dashboard.mjs",
     "build": "tsc --noEmit && vite build"
   },
   "dependencies": {
@@ -15,6 +16,7 @@
     "preact": "^11.3.0"
   },
   "devDependencies": {
+    "playwright-core": "^1.66.1",
     "typescript": "^7.1.2",
     "vite": "^8.4.6",
     "vitest": "^5.1.2"
