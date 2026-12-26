@@ -19,7 +19,10 @@ test -f directory.mp4/keep
 
 # Decode a replacement at a different resolution and check cleanup after both paths.
 ./make-media clip.mp4 230,170,30 320x180 1 24 120000
-test -z "$(find . -name '.*.mp4' -print)"
+if find . \( -name '.*.mp4' -o -name '*.sb-*' -o -name '.signox-video-*' \) -print | grep -q .; then
+    echo "The encoder left temporary files or directories behind." >&2
+    exit 1
+fi
 ./make-media poster.png 230,170,30 320x180
 ./make-media poster.jpg 230,170,30 320x180
 

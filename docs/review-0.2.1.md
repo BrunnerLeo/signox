@@ -81,7 +81,12 @@ found no local account paths or owner names.
 The original generator produced four deprecation warnings on macOS 27
 and deleted the previous video before encoding. The updated tool uses the
 asynchronous writer on macOS 26 and later when built with Swift 6.2 or
-newer. It writes beside the destination, then renames the completed file.
+newer. It writes in a private directory beside the destination, then
+renames the completed file. The directory also contains any temporary
+copies created by the encoder during optimization. A direct run exposed
+a leftover `.mp4.sb-*` file. The expanded cleanup check reproduced it,
+then passed with the private directory. An unrelated file with the same
+suffix survived a separate test.
 The [regression test](../scripts/test-make-media.sh) failed on the original
 warnings and passed on macOS 27.3.1 with Swift 6.4.4. The fallback writer
 also passed when selected in a temporary test copy on the same Mac.

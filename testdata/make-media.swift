@@ -106,9 +106,13 @@ func video() async throws {
         compression[AVVideoAverageBitRateKey] = rate
     }
 
-    // Write beside the destination so the completed file can replace it atomically.
-    let temporary = url.deletingLastPathComponent().appendingPathComponent(".\(UUID().uuidString).mp4")
-    defer { _ = unlink(temporary.path) }
+    // Keep the encoder's network-optimization side files in our own directory.
+    // A sibling directory also keeps the final rename on the same filesystem.
+    let staging = url.deletingLastPathComponent().appendingPathComponent(".signox-video-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: false,
+                                            attributes: [.posixPermissions: 0o700])
+    defer { try? FileManager.default.removeItem(at: staging) }
+    let temporary = staging.appendingPathComponent("clip.mp4")
     let writer = try AVAssetWriter(outputURL: temporary, fileType: .mp4)
     writer.shouldOptimizeForNetworkUse = true
     let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
