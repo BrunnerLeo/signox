@@ -308,6 +308,30 @@ class LimitsTest : EndToEnd() {
     }
 
     @Test
+    fun `revocation stops playback even when storage cannot record the change yet`() {
+        val network = Network(cms.port).closing()
+        cms.default(cms.playlist("Loop", cms.upload(fixture("red-2s.mp4"))))
+        val player = player()
+        val id = player.pairWith(cms, network.url)
+        await("content") { player.playing().isNotEmpty() }
+        val blocked = File(playerDir, "state/connection.json.new")
+        assertTrue(blocked.mkdir())
+        cms.call("DELETE", "/api/devices/$id/credential")
+        await("revocation with a storage warning", 5) { (player.agent.phase as? Phase.Pairing)?.error != null }
+        assertNull(player.agent.active)
+        assertEquals(0L, player.store.usedBytes())
+        network.connected = false
+        assertTrue(blocked.delete())
+        await("the credential is forgotten even offline", 5) {
+            player.state.connection?.let { it.token == null && it.server == network.url } == true
+        }
+        assertNull(StateStore(File(playerDir, "state")).connection!!.token)
+        network.connected = true
+        player.agent.wake()
+        await("new pairing without restarting", 5) { (player.agent.phase as? Phase.Pairing)?.code != null }
+    }
+
+    @Test
     fun `revoking a display deletes its content and asks for a new pairing`() {
         cms.default(cms.playlist("Loop", cms.upload(fixture("red-2s.mp4"))))
         val player = player()

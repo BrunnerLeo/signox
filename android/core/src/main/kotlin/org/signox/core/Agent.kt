@@ -324,10 +324,26 @@ class Agent(
         synchronized(content) {
             session.check()
             forget()
-            state.connection = connection.copy(token = null)
         }
+        session.set(Phase.Pairing(null, null))
         session.set(SyncState())
         listener.onContent()
+        // Never retry the revoked credential to find out what we already
+        // know. The disk may recover while the CMS is still unreachable.
+        val unpaired = connection.copy(token = null)
+        while (true) {
+            try {
+                synchronized(content) {
+                    session.check()
+                    state.connection = unpaired
+                }
+                session.set(Phase.Pairing(null, null))
+                return
+            } catch (_: IOException) {
+                session.set(Phase.Pairing(null, "Cannot save the pairing change. Check the device storage."))
+                session.pause(timing.firstRetryMs)
+            }
+        }
     }
 
     private fun forget() {

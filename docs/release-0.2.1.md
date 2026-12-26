@@ -9,8 +9,9 @@ It uses the same database schema as 0.2.0 and accepts existing paired players.
   playing a file temporarily skips that file, so the remaining clips can run.
   A storage read error pauses synchronization and preserves local media.
   Slow downloads and checksums run independently of recovery from failed
-  clips. A failed connection write resumes the previous connection. Screen
-  readers announce connection changes and pairing codes.
+  clips. Players can retry a failed setup without restarting. Revocation
+  stops playback even when storage cannot immediately save the pairing
+  change. Screen readers announce connection changes and pairing codes.
 - The display overview uses a single request for schedule previews. Changing
   an enabled switch preserves other operators' edits to a schedule.
   The dashboard warns about conflicting changes to schedules, groups,

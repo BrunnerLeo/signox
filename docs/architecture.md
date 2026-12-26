@@ -141,6 +141,13 @@ publishes a discarded file.
 This is deliberately all-or-nothing. If one new file cannot be stored, the
 display stays with its old content and reports why.
 
+**Revocation.** Once the CMS confirms that the credential was revoked, the
+player stops playback and clears its cached content. If storage cannot yet
+save the unpaired connection, the player shows a warning and retries that
+local write even while offline. No further sync or status report needs the
+revoked token. A disconnected player cannot learn about a new revocation
+until it reaches the CMS.
+
 **Playback.** ExoPlayer loops the clips of the current playlist and prepares the
 next one in advance. Videos go to a `SurfaceView`, so the display hardware can
 show decoded frames without copying; only a rotated picture needs a
