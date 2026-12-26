@@ -49,9 +49,9 @@ download it; the last commit (`git log -1 --format=%cd`) marks the end.
 ## Number of commits
 
 19 when this report was first written. Later commits prepared the publication and
-redesigned the dashboard; `git rev-list --count HEAD` gives the current number. Nothing was pushed. No Git identity was configured
-on the machine, so the commits use the neutral `Signox Developer`, set only in
-this repository.
+redesigned the dashboard; `git rev-list --count HEAD` gives the current number.
+Nothing was pushed. The commits first used a neutral identity; the author was
+set to the owner of the project before publication.
 
 ## Executed tests and results
 
