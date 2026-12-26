@@ -260,8 +260,8 @@ class MainActivity : Activity() {
         val sync = app.agent.sync
         text.text = when {
             setup -> getString(R.string.setup_text)
-            pairing?.code != null -> getString(R.string.pair_text)
             pairing?.error != null -> getString(R.string.pair_failed, connection.server, pairing.error)
+            pairing?.code != null -> getString(R.string.pair_text)
             connection.token == null -> getString(R.string.pair_waiting, connection.server)
             sync.error != null -> getString(R.string.sync_failed, sync.error)
             sync.pendingBytes > 0 -> getString(R.string.downloading, Formatter.formatShortFileSize(this, sync.pendingBytes))

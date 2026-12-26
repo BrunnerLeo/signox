@@ -48,20 +48,25 @@ class StateStore(private val dir: File) {
         null
     }
 
-    var connection: Connection?
-        get() = read("connection.json") {
+    // One writer per process. Publish only after the atomic disk update so
+    // the UI and reporting thread never block on a read or see unsaved data.
+    @Volatile
+    var connection: Connection? = read("connection.json") {
             val server = CmsClient.normalize(it.getString("server")) ?: throw JSONException("invalid server")
             val pairing = it.optJSONObject("pairing")?.let { offer ->
                 PairingOffer(offer.getString("code"), offer.getString("secret"), offer.getLong("expires_in_ms"))
             }
             Connection(server, it.stringOrNull("pin"), it.stringOrNull("token"), pairing)
         }
-        set(value) = write("connection.json", value?.let {
-            JSONObject().put("server", it.server).put("pin", it.pin).put("token", it.token)
-                .put("pairing", it.pairing?.let { offer ->
-                    JSONObject().put("code", offer.code).put("secret", offer.secret).put("expires_in_ms", offer.expiresInMs)
-                })
-        })
+        @Synchronized set(value) {
+            write("connection.json", value?.let {
+                JSONObject().put("server", it.server).put("pin", it.pin).put("token", it.token)
+                    .put("pairing", it.pairing?.let { offer ->
+                        JSONObject().put("code", offer.code).put("secret", offer.secret).put("expires_in_ms", offer.expiresInMs)
+                    })
+            })
+            field = value
+        }
 
     private fun manifest(name: String) = read(name) { Manifest.parse(it.getString("revision"), it.getString("content")) }
 

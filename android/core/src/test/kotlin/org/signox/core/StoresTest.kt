@@ -134,7 +134,11 @@ class StoresTest {
         File(folder, "active.json").writeText("{\"revision\": \"r1\", \"con")
         assertNull(again.active)
         File(folder, "connection.json").writeText("""{"server":"http://cms:90000","token":"stale"}""")
-        assertNull(again.connection)
+        assertNull(StateStore(folder).connection)
+        assertEquals("secret", again.connection?.token)
+        File(folder, "connection.json.new").mkdir()
+        assertThrows(IOException::class.java) { again.connection = Connection("http://new:8080", null) }
+        assertEquals("secret", again.connection?.token)
         again.position = null
         assertNull(again.position)
     }

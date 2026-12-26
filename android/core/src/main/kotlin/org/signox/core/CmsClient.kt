@@ -21,7 +21,7 @@ class CmsClient(val baseUrl: String, private val pin: String? = null) {
 
     private fun open(path: String, token: String?, readTimeoutMs: Int = 30_000): HttpURLConnection {
         val connection = URI(baseUrl + path).toURL().openConnection() as HttpURLConnection
-        if (connection is HttpsURLConnection) CertificatePin(pin).applyTo(connection)
+        if (connection is HttpsURLConnection) CertificatePin.forPin(pin).applyTo(connection)
         connection.connectTimeout = 10_000
         connection.readTimeout = readTimeoutMs
         connection.useCaches = false

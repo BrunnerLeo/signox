@@ -22,12 +22,14 @@ fun Throwable.untrustedCertificate(): UntrustedCertificateException? =
  * whose SHA-256 fingerprint a person confirmed on this device. This makes TLS
  * usable with a self-signed certificate in a local network.
  */
-internal class CertificatePin(private val pin: String?) {
+internal class CertificatePin private constructor(private val pin: String?) {
+    private val sockets by lazy {
+        SSLContext.getInstance("TLS").apply { init(null, arrayOf(trust), null) }.socketFactory
+    }
 
     fun applyTo(connection: HttpsURLConnection) {
         val default = connection.hostnameVerifier
-        connection.sslSocketFactory = SSLContext.getInstance("TLS")
-            .apply { init(null, arrayOf(trust), null) }.socketFactory
+        connection.sslSocketFactory = sockets
         connection.setHostnameVerifier { host, session ->
             // The pin identifies the server better than its name would.
             matches(session.peerCertificates.firstOrNull()) || default.verify(host, session)
@@ -54,6 +56,16 @@ internal class CertificatePin(private val pin: String?) {
     }
 
     companion object {
+        // The player talks to one CMS. Keep session resumption available for
+        // its retries, without accumulating trust settings for old servers.
+        private var current = CertificatePin(null)
+
+        @Synchronized
+        fun forPin(pin: String?): CertificatePin {
+            if (current.pin != pin) current = CertificatePin(pin)
+            return current
+        }
+
         private val platform: X509TrustManager by lazy {
             TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm())
                 .apply { init(null as KeyStore?) }

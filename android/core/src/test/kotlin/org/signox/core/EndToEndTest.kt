@@ -130,6 +130,8 @@ class InterruptionTest : EndToEnd() {
         await("code") { (first.agent.phase as? Phase.Pairing)?.code != null }
         val code = (first.agent.phase as Phase.Pairing).code!!
         link.connected = false
+        await("a failed pairing poll") { (first.agent.phase as? Phase.Pairing)?.error != null }
+        assertEquals(code, (first.agent.phase as Phase.Pairing).code)
         cms.pair(code)
         first.close()
         val restarted = player()
@@ -244,6 +246,34 @@ class InterruptionTest : EndToEnd() {
 }
 
 class LimitsTest : EndToEnd() {
+    @Test
+    fun `a player upgrade keeps the paired playlist playable before the CMS is reachable`() {
+        val network = Network(cms.port).closing()
+        val names = listOf("red-2s.mp4", "blue-3s.mp4")
+        val ids = names.map { cms.upload(fixture(it)) }
+        cms.default(cms.playlist("Both", *ids.toLongArray()))
+        val old = player()
+        old.pairWith(cms, network.url)
+        await("both files cached") { old.playing() == names }
+        val token = old.state.connection!!.token!!
+        val sha = cms.offerApp(appZip(2))
+        await("installer handover") { old.installs.isNotEmpty() }
+        network.connected = false
+        old.close()
+        val upgraded = player().apply { installedApp = sha }
+        assertEquals(token, upgraded.state.connection!!.token)
+        assertEquals(names, upgraded.playing())
+        upgraded.agent.start()
+        await("offline after upgrade") { upgraded.agent.sync.error != null }
+        assertEquals(names, upgraded.playing())
+        network.connected = true
+        upgraded.agent.wake()
+        await("new build reported") {
+            JSONObject(cms.call("GET", "/api/player-app")).getInt("installed") == 1
+        }
+        assertTrue(upgraded.installs.isEmpty())
+    }
+
     @Test
     fun `without space the old content stays and the CMS shows why`() {
         var free = Long.MAX_VALUE
@@ -406,6 +436,20 @@ class LimitsTest : EndToEnd() {
 class TlsTest {
     @get:Rule
     val temp = TemporaryFolder()
+
+    @Test
+    fun `TLS connections reuse a context only for the current pin`() {
+        fun sockets(pin: String?): javax.net.ssl.SSLSocketFactory {
+            val c = java.net.URI("https://localhost/").toURL().openConnection() as javax.net.ssl.HttpsURLConnection
+            CertificatePin.forPin(pin).applyTo(c)
+            return c.sslSocketFactory
+        }
+        val first = sockets("a")
+        assertTrue(first === sockets("a"))
+        assertFalse(first === sockets("b"))
+        assertFalse(first === sockets(null))
+        assertFalse(first === sockets("a"))
+    }
 
     @Test
     fun `a self-signed certificate works only after its fingerprint is confirmed`() {

@@ -14,7 +14,7 @@ sealed interface Phase {
     /** No server is configured. */
     data object NeedsServer : Phase
 
-    /** [code] is null while there is no connection. */
+    /** A saved [code] stays visible until the CMS confirms it expired. */
     data class Pairing(val code: String?, val error: String?) : Phase
 
     /** Paired. Whether something plays depends on [Agent.active]. */
@@ -264,7 +264,7 @@ class Agent(
                 }
                 val message = e.message ?: e.javaClass.simpleName
                 if (connection.token == null) {
-                    session.set(Phase.Pairing(null, message))
+                    session.set(Phase.Pairing(state.connection?.pairing?.code, message))
                 } else {
                     session.set(sync.copy(error = message))
                 }
