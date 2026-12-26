@@ -2144,6 +2144,78 @@ async fn real_ffmpeg_converts_avi_without_upscaling() {
 }
 
 #[tokio::test]
+async fn restore_never_installs_a_database_over_unclaimed_files() {
+    let cms = Cms::new().await;
+    let base = TempDir::new().unwrap();
+    let saved = base.path().join("archive");
+    backup::create(&cms.app.config.data_dir, &saved).unwrap();
+    let data = base.path().join("data");
+    std::fs::create_dir_all(data.join("media")).unwrap();
+    std::fs::write(data.join("media/keep"), "original").unwrap();
+    assert!(backup::restore(&data, &saved, false).is_err());
+    assert!(!data.join("signox.db").exists());
+    assert_eq!(std::fs::read(data.join("media/keep")).unwrap(), b"original");
+    backup::restore(&data, &saved, true).unwrap();
+    let old = std::fs::read_dir(&data)
+        .unwrap()
+        .flatten()
+        .find(|f| {
+            f.file_name()
+                .to_string_lossy()
+                .starts_with("before-restore-")
+        })
+        .unwrap();
+    assert_eq!(
+        std::fs::read(old.path().join("media/keep")).unwrap(),
+        b"original"
+    );
+}
+
+#[tokio::test]
+async fn incomplete_or_redirected_backups_do_not_pass_verification() {
+    let cms = Cms::new().await;
+    cms.media("poster.png").await;
+    let saved = cms.dir.path().join("archive");
+    backup::create(&cms.app.config.data_dir, &saved).unwrap();
+    let db = rusqlite::Connection::open(saved.join("signox.db")).unwrap();
+    let hash: String = db
+        .query_row("SELECT sha256 FROM media", [], |row| row.get(0))
+        .unwrap();
+    let file = saved.join("media").join(&hash);
+    std::fs::remove_file(&file).unwrap();
+    std::os::unix::fs::symlink(cms.app.config.data_dir.join("media").join(&hash), &file).unwrap();
+    assert!(backup::verify(&saved).is_err());
+    std::fs::remove_file(&file).unwrap();
+    std::fs::write(file, fixture("poster.png")).unwrap();
+    db.execute("UPDATE media SET size = size + 1", []).unwrap();
+    assert!(backup::verify(&saved).is_err());
+    db.execute("UPDATE media SET size = size - 1, has_thumb = 1", [])
+        .unwrap();
+    assert!(backup::verify(&saved).is_err());
+    db.execute("UPDATE media SET has_thumb = 0", []).unwrap();
+    backup::verify(&saved).unwrap();
+    db.execute("DROP TABLE activity", []).unwrap();
+    assert!(backup::verify(&saved).is_err());
+    let fresh = TempDir::new().unwrap();
+    assert!(backup::restore(fresh.path(), &saved, false).is_err());
+    assert!(!fresh.path().join("signox.db").exists());
+}
+
+#[test]
+fn startup_preserves_unrelated_files_in_the_temporary_directory() {
+    let dir = TempDir::new().unwrap();
+    let config = config(dir.path());
+    let tmp = config.data_dir.join("tmp");
+    std::fs::create_dir_all(&tmp).unwrap();
+    std::fs::write(tmp.join("keep"), "document").unwrap();
+    let interrupted = tmp.join("a".repeat(64));
+    std::fs::write(&interrupted, "interrupted").unwrap();
+    let _cms = App::open(config).unwrap();
+    assert!(!interrupted.exists());
+    assert_eq!(std::fs::read(tmp.join("keep")).unwrap(), b"document");
+}
+
+#[tokio::test]
 async fn backup_does_not_remove_existing_staging_directories_or_replace_with_a_newer_database() {
     let cms = Cms::new().await;
     let base = TempDir::new().unwrap();

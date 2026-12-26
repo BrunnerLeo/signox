@@ -26,7 +26,7 @@ use crate::{
     groups, media, player_app, playlists,
     ratelimit::RateLimiter,
     schedules, settings,
-    util::{now_ms, pairing_code, sha256_hex},
+    util::{is_hex_256, now_ms, pairing_code, sha256_hex},
 };
 
 pub type Ctx = Arc<App>;
@@ -54,7 +54,12 @@ pub struct App {
 pub fn lock_data_dir(dir: &Path) -> Result<fs::File, String> {
     let describe = |e: io::Error| format!("cannot use the data directory {}: {e}", dir.display());
     fs::create_dir_all(dir).map_err(describe)?;
-    let file = fs::File::create(dir.join(".lock")).map_err(describe)?;
+    let file = fs::File::options()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(dir.join(".lock"))
+        .map_err(describe)?;
     flock(&file, FlockOperation::NonBlockingLockExclusive)
         .map_err(|_| format!("another Signox process is using {}", dir.display()))?;
     Ok(file)
@@ -67,16 +72,29 @@ impl App {
         let lock = lock_data_dir(&config.data_dir)?;
         let dir = &config.data_dir;
         let tmp = dir.join("tmp");
-        // Whatever is in here belongs to uploads that never finished.
-        match fs::remove_dir_all(&tmp) {
-            Err(e) if e.kind() != io::ErrorKind::NotFound => {
-                return Err(format!("cannot clear {}: {e}", tmp.display()));
+        crate::backup::recover(dir)?;
+        for sub in [
+            tmp.clone(),
+            dir.join("media"),
+            dir.join("thumbs"),
+            dir.join("app"),
+        ] {
+            if sub.is_symlink() {
+                return Err(format!("{} must be a directory, not a link", sub.display()));
             }
-            _ => {}
-        }
-        for sub in [tmp, dir.join("media"), dir.join("thumbs"), dir.join("app")] {
             fs::create_dir_all(&sub)
                 .map_err(|e| format!("cannot create {}: {e}", sub.display()))?;
+        }
+        // Only unfinished uploads have these random names. Never recursively
+        // clear a directory that may contain other files.
+        let describe = |e| format!("cannot clear {}: {e}", tmp.display());
+        for entry in fs::read_dir(&tmp).map_err(describe)? {
+            let entry = entry.map_err(describe)?;
+            if entry.file_name().to_str().is_some_and(is_hex_256)
+                && entry.file_type().map_err(describe)?.is_file()
+            {
+                fs::remove_file(entry.path()).map_err(describe)?;
+            }
         }
         let db = Db::open(&dir.join("signox.db"))?;
         let setup_code = format!("{}{}", pairing_code(), pairing_code());

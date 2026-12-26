@@ -151,8 +151,9 @@ with access to Docker. Pass a positive retention count as its first argument.
 It only prunes older timestamped snapshots after the new backup succeeds.
 
 To check a snapshot without stopping the server or restoring data, substitute
-your backup name below. The command checks SQLite integrity, schema version,
-references and SHA-256 for media and the APK.
+your backup name below. The command checks SQLite integrity, the expected
+schema and references, JPEG thumbnail headers, and sizes and SHA-256 hashes
+for media and the APK. Linked files are refused. Restore only trusted snapshots.
 
 ```sh
 docker compose exec -T cms /signox-server verify-backup /backups/signox-20260101-030000
@@ -169,10 +170,18 @@ docker compose run --rm cms restore /backups/signox-20260101-030000 --replace
 docker compose start
 ```
 
-The backup is verified completely before anything changes. Existing data moves
-to `before-restore-<time>` in the data volume; delete that directory once the
-restored system works. Displays stay paired if they were paired at the time of
-the backup. All users have to sign in again.
+Signox verifies and migrates a private copy first. Allow enough space for both
+sets of files. With `--replace`, existing data moves to `before-restore-<time>`
+in the data volume. Keep it until you have checked the restored system. Without
+`--replace`, even leftover media without a database will stop the restore.
+Displays stay paired if they were paired at the time of the backup. All users
+have to sign in again.
+
+If a restore stops partway through the swap, leave `.signox-restore-pending`
+in place. The next start or restore rolls back the incomplete swap before
+opening SQLite. Inspect the discarded replacement in `aborted-restore-*`
+before reclaiming its space. If recovery reports a conflict, keep the service
+stopped and inspect the volume. Never edit the pending directory during a swap.
 
 ## Update
 

@@ -50,6 +50,26 @@ pub struct Db(Arc<Mutex<Connection>>);
 impl Db {
     pub(crate) const VERSION: i64 = MIGRATIONS.len() as i64;
 
+    /// integrity_check only verifies SQLite's storage. A file with a missing
+    /// table, column or trigger can still pass and claim our schema version.
+    pub(crate) fn matches_schema(conn: &Connection, version: usize) -> rusqlite::Result<bool> {
+        fn objects(conn: &Connection) -> rusqlite::Result<Vec<(String, String, String)>> {
+            conn.prepare(
+                "SELECT type, name, tbl_name FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'
+                 UNION ALL
+                 SELECT m.name, c.name, c.type FROM sqlite_schema m, pragma_table_info(m.name) c
+                 WHERE m.type='table' AND m.name NOT LIKE 'sqlite_%' ORDER BY 1, 2, 3",
+            )?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect()
+        }
+        let expected = Connection::open_in_memory()?;
+        for sql in &MIGRATIONS[..version] {
+            expected.execute_batch(sql)?;
+        }
+        Ok(objects(conn)? == objects(&expected)?)
+    }
+
     pub fn open(path: &Path) -> Result<Self, String> {
         let mut conn = Connection::open(path).map_err(|e| e.to_string())?;
         prepare(&mut conn).map_err(|e| format!("cannot open {}: {e}", path.display()))?;

@@ -27,7 +27,7 @@ use crate::{
 
 const NAME_LEN: usize = 200;
 const CHUNK_TIMEOUT: Duration = Duration::from_secs(60);
-const MAX_THUMB_BYTES: usize = 256 * 1024;
+pub(crate) const MAX_THUMB_BYTES: usize = 256 * 1024;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Media {
@@ -417,6 +417,12 @@ pub async fn thumbnail(State(app): State<Ctx>, _: Admin, Id(id): Id) -> ApiResul
     }
 }
 
+pub(crate) fn valid_thumbnail(data: &[u8]) -> bool {
+    data.len() <= MAX_THUMB_BYTES
+        && data.starts_with(&[0xff, 0xd8, 0xff])
+        && imagesize::blob_size(data).is_ok_and(|s| s.width <= 1024 && s.height <= 1024)
+}
+
 /// Stores the preview that the browser made during the upload. This keeps a
 /// video decoder out of the server.
 pub async fn set_thumbnail(
@@ -425,10 +431,7 @@ pub async fn set_thumbnail(
     Id(id): Id,
     data: Bytes,
 ) -> ApiResult<StatusCode> {
-    let valid = data.len() <= MAX_THUMB_BYTES
-        && data.starts_with(&[0xff, 0xd8, 0xff])
-        && imagesize::blob_size(&data).is_ok_and(|s| s.width <= 1024 && s.height <= 1024);
-    if !valid {
+    if !valid_thumbnail(&data) {
         return Err(ApiError::invalid(
             "thumbnail",
             "A thumbnail must be a JPEG of at most 1024×1024 pixels and 256 KB.",
