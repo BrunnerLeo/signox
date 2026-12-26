@@ -52,8 +52,8 @@ with socket.socket() as available:
 failures = 0
 
 
-def adb(*command, check=True, raw=False):
-    p = subprocess.run(ADB + list(command), capture_output=True, timeout=120)
+def adb(*command, check=True, raw=False, timeout=120):
+    p = subprocess.run(ADB + list(command), capture_output=True, timeout=timeout)
     if check and p.returncode:
         raise RuntimeError(f"adb {' '.join(command)}: {p.stderr.decode()}{p.stdout.decode()}")
     return p.stdout if raw else p.stdout.decode(errors="replace").strip()
@@ -80,23 +80,38 @@ def check(name, passed, detail=""):
     return passed
 
 
+def blocking_dialog():
+    # A system dialog can obscure the player even when MainActivity is the
+    # focused app. Never print raw window titles or other installed app names.
+    try:
+        focus = adb("shell", "dumpsys window | grep mCurrentFocus=", timeout=4)
+    except (RuntimeError, OSError, subprocess.SubprocessError):
+        return ""
+    match = re.search(r"mCurrentFocus=Window\{[^\n}]*Application Not Responding: ([\w.]+)\}", focus)
+    if not match:
+        return ""
+    app = {APP: "Signox", "com.android.systemui": "Android System UI"}.get(match[1], "another app")
+    return f", {app} is not responding"
+
+
 def until(what, condition, seconds=30):
-    start = time.time()
-    while time.time() - start < seconds:
+    start = time.monotonic()
+    while time.monotonic() - start < seconds:
         try:
             value = condition()
         except (RuntimeError, OSError, subprocess.SubprocessError):
             value = None
         if value:
-            check(what, True, f"{time.time() - start:.1f} s")
+            check(what, True, f"{time.monotonic() - start:.1f} s")
             return value
         time.sleep(0.2)
+    dialog = blocking_dialog()
     try:
         shot("failed-" + re.sub(r"\W+", "-", what))
         screen = Screen().colour()
     except (RuntimeError, OSError, subprocess.SubprocessError):
         screen = "unavailable"
-    check(what, False, f"not within {seconds} s, screen: {screen}")
+    check(what, False, f"not within {seconds} s, screen: {screen}{dialog}")
     return None
 
 
@@ -216,12 +231,12 @@ def measure(minutes):
     """Memory and processor time of the app while it plays."""
     pid = sh(f"pidof {APP}")
     hz = int(sh("getconf CLK_TCK") or 100)
-    before, start, memory = cpu_ticks(pid), time.time(), []
-    while time.time() - start < minutes * 60:
+    before, start, memory = cpu_ticks(pid), time.monotonic(), []
+    while time.monotonic() - start < minutes * 60:
         time.sleep(15)
         info = sh(f"dumpsys meminfo {APP}")
         memory.append([int(re.search(rf"TOTAL {k}:\s+(\d+)", info)[1]) / 1024 for k in ("PSS", "RSS")])
-    used = (cpu_ticks(pid) - before) / hz / (time.time() - start) * 100
+    used = (cpu_ticks(pid) - before) / hz / (time.monotonic() - start) * 100
     print("  PSS in MiB every 15 s:", " ".join(f"{m[0]:.0f}" for m in memory))
     print(f"  highest PSS {max(m[0] for m in memory):.0f} MiB, highest RSS {max(m[1] for m in memory):.0f} MiB, "
           f"processor {used:.1f} % of one core")
