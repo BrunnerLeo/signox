@@ -5,6 +5,16 @@
 set -eu
 cd "$(dirname "$0")/.."
 fail() { echo "$*" >&2; exit 1; }
+case ${SIGNOX_FIRST_RELEASE:-0} in
+    1)
+        [ -z "${SIGNOX_PREVIOUS_APK:-}" ] || fail "Set only one of SIGNOX_FIRST_RELEASE and SIGNOX_PREVIOUS_APK."
+        ;;
+    0)
+        [ -n "${SIGNOX_PREVIOUS_APK:-}" ] || fail "Set SIGNOX_PREVIOUS_APK to the last released APK. For a new signing lineage only, set SIGNOX_FIRST_RELEASE=1."
+        [ -f "$SIGNOX_PREVIOUS_APK" ] && [ -r "$SIGNOX_PREVIOUS_APK" ] || fail "The previous APK must be a readable file."
+        ;;
+    *) fail "SIGNOX_FIRST_RELEASE must be 0 or 1." ;;
+esac
 [ -z "$(git status --porcelain)" ] || fail "Commit or set aside outstanding changes first."
 version=$(node -p "require('./web/package.json').version")
 [ "$(target/release/signox-server --version)" = "signox-server $version" ] || fail "Rebuild the release server."
@@ -50,7 +60,8 @@ for variant in debug release; do
             [ "$previous" = "$signer" ] || fail "The signing certificate changed."
             old=$(aapt dump badging "$SIGNOX_PREVIOUS_APK" | head -1)
             case "$old" in "package: name='$app' "*) ;; *) fail "Wrong previous package." ;; esac
-            [ "$code" -gt "$(version_code "$old")" ] || fail "The version code did not increase."
+            old_code=$(version_code "$old")
+            [ -n "$old_code" ] && [ "$code" -gt "$old_code" ] || fail "The version code did not increase."
         fi
         echo "Release version code $code, signing certificate SHA-256 $signer"
     fi

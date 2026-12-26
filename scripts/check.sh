@@ -3,6 +3,7 @@
 # are independent and run at the same time.
 set -eu
 cd "$(dirname "$0")/.."
+scripts/test-package.sh
 logs=$(mktemp -d)
 trap 'rm -rf "$logs"' EXIT
 

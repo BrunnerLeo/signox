@@ -68,13 +68,15 @@ discriminating contributions and exclude their authors.
 5. From a clean checkout with fresh builds, run
    `SIGNOX_PREVIOUS_APK=path/to/previous.apk scripts/package.sh`. This checks
    that the signing certificate is unchanged and the version code increased.
-   For a first release omit the previous APK. Put
+   For a new installation lineage only, use `SIGNOX_FIRST_RELEASE=1` instead.
+   Existing players need the original signing key and a higher version code.
+   Put
    `aapt` and `apksigner` from the SDK build-tools on PATH. The script packages
    the current host CMS binary and dashboard, both APKs, a Git source archive,
    the commit ID and checksums in `dist/signox-<version>/`. Run
    `shasum -a 256 -c SHA256SUMS` there to check the files. Keep the R8 mapping
    from `android/app/build/outputs/mapping/release/` privately for crash reports.
-   For a separate package directory use `scripts/package.sh dist/releases`.
+   To keep packages separate, pass `dist/releases` as the script's first argument.
    Existing packages are never overwritten.
 6. Tag the tested commit as `v<version>`. Publish the three files from the
    package's `github/` subdirectory. Use `RELEASE_NOTES.md` as the release
