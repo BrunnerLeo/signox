@@ -148,12 +148,17 @@ class Agent(
     private fun change(connection: Connection?) {
         val restart = running != null
         stop()
-        synchronized(content) {
-            forget()
-            state.connection = connection
+        try {
+            synchronized(content) {
+                forget()
+                state.connection = connection
+            }
+            listener.onContent()
+        } finally {
+            // A full disk can reject the connection write. Leave the agent
+            // ready to accept the next attempt without an activity restart.
+            if (restart) start()
         }
-        listener.onContent()
-        if (restart) start()
     }
 
     fun playbackChanged(state: PlaybackState) = lock.withLock {

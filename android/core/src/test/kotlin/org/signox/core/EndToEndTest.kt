@@ -16,6 +16,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertThrows
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -246,6 +247,18 @@ class InterruptionTest : EndToEnd() {
 }
 
 class LimitsTest : EndToEnd() {
+    @Test
+    fun `a failed connection write can be retried without restarting the player`() {
+        val player = player()
+        player.agent.start()
+        val blocked = File(playerDir, "state/connection.json.new")
+        assertTrue(blocked.mkdir())
+        assertThrows(java.io.IOException::class.java) { player.agent.connect(cms.url, null) }
+        assertTrue(blocked.delete())
+        player.agent.connect(cms.url, null)
+        await("pairing after a storage failure", 5) { (player.agent.phase as? Phase.Pairing)?.code != null }
+    }
+
     @Test
     fun `a player upgrade keeps the paired playlist playable before the CMS is reachable`() {
         val network = Network(cms.port).closing()
