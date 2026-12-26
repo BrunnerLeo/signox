@@ -1,0 +1,88 @@
+Selected command output, 26 December 2026 UTC
+
+Combined checks
+Ran 2 tests in 0.002s
+OK
+Ran 4 tests in 0.097s
+OK
+Release packaging configuration checks passed.
+Ran 2 tests in 0.000s
+OK
+Ran 6 tests in 0.039s
+OK
+rust: passed
+web: passed
+android: passed
+
+Rust workspace
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 19.81s
+test result: ok. 26 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.55s
+test real_ffmpeg_converts_avi_without_upscaling ... ignored, requires ffmpeg with libx264
+test result: ok. 55 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 6.26s
+
+Separate test with the real FFmpeg binary
+test real_ffmpeg_converts_avi_without_upscaling ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 55 filtered out; finished in 0.18s
+
+Dashboard tests and production assets
+ Test Files  5 passed (5)
+      Tests  22 passed (22)
+dist/assets/index-UI7LHer2.css                                23.18 kB │ gzip:  6.63 kB
+dist/assets/index-C-yVhrb4.js                                 77.94 kB │ gzip: 25.32 kB
+✔ responsive dashboard, accessible controls, uploads, concurrent edits and accounts (42108.038125ms)
+✔ a slow display poll can finish, report an error and recover on the next tick (1569.312542ms)
+✔ activity navigation cannot reuse an old cursor while a page is loading (2328.971833ms)
+✔ saving either settings form preserves the other draft and updates its revision (2124.904916ms)
+✔ a missing schedule target and empty weekday selection are announced (2294.81225ms)
+✔ a display removed during a group edit produces an accessible error (1659.155209ms)
+ℹ pass 6
+ℹ fail 0
+ℹ skipped 0
+found 0 vulnerabilities
+Third-party notices
+Up to date.
+
+axe-core scan, one entry per distinct view. Empty arrays indicate no reported violations.
+audit sign in []
+audit library []
+audit displays []
+audit display editor []
+audit playlists []
+audit playlist editor []
+audit schedules []
+audit schedule editor []
+audit settings []
+audit new administrator []
+audit invalid schedule []
+audit invalid group []
+
+Gradle test XML
+Suite / tests / failures / errors / skipped
+org.signox.core.AcceptanceTest  1  0  0  0
+org.signox.core.InterruptionTest  6  0  0  0
+org.signox.core.LimitsTest  18  0  0  0
+org.signox.core.ScheduleVectorsTest  2  0  0  0
+org.signox.core.StoresTest  17  0  0  0
+org.signox.core.TlsTest  2  0  0  0
+org.signox.player.AppInstallerTest  8  0  0  0
+org.signox.player.MainActivityTest  82  0  0  0
+org.signox.player.PlaybackTest  8  0  0  0
+BUILD SUCCESSFUL in 1m 20s
+
+Release listener probes
+Verified IPv6-only HTTP, authentication and health check
+Verified HTTPS, secure cookie, HSTS, password file, health-only port and bind conflict
+Process memory and CPU counters passed
+Interrupted download correctly aborted the measurement
+
+Package checks
+Release version code 4, signing certificate SHA-256 f44674dafd789f1ba0b9d47878821cd142ce6f306cc93979a375cb5ed2a302d2
+All checks passed (native).
+COMMIT: OK
+signox-player-0.2.1-debug.apk: OK
+signox-player-0.2.1-release.apk: OK
+signox-0.2.1-source.tar.gz: OK
+signox-cms-0.2.1-Darwin-arm64.tar.gz: OK
+private/mapping.txt: OK
+signox-player-0.2.1-release.apk: OK
+RELEASE_NOTES.md: OK

@@ -1,0 +1,16 @@
+Device check for blocking dialogs and screenshot handling
+Updated tests after the signed build, 26 December 2026 UTC
+
+Normal creation mode
+...........
+----------------------------------------------------------------------
+Ran 11 tests in 0.306s
+
+OK
+
+umask 000
+...........
+----------------------------------------------------------------------
+Ran 11 tests in 0.300s
+
+OK

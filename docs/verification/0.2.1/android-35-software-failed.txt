@@ -1,0 +1,47 @@
+Device: Android SDK built for arm64 with Android 15
+the app asks for the server                           ok  (2.4 s)
+a pairing code appears                                ok  (2.0 s)
+no keyboard covers the code                           ok
+a video is on the screen                              ok  (2.5 s)
+the offline install upgraded the player               ok  (3 -> 4)
+the upgraded player starts offline                    ok  (0.9 s)
+both cached videos survive the upgrade offline        FAILED  (red blue black blue red black red blue black blue black red black red blue black blue, 7 black of 117 samples at 9.67 samples/s)
+both videos repeat in order                           FAILED  (blue black blue red black red blue black blue black blue red black red black red blue black blue red blue)
+no black frames in sampled video transitions          FAILED  (8 black of 147 samples at 9.18 samples/s)
+the CMS shows the display playing                     ok  (0.0 s)
+the installed player reports the tested APK hash      ok  (0.0 s)
+  APK SHA-256: 0d4d2ecc5873b656f43fb40df1f587397720a10bbee6b4061b0d270bc6ed001c
+an image is on the screen                             ok  (2.3 s)
+videos and an image alternate                         ok  (poster blue red poster blue red poster blue)
+no black frames in sampled image transitions          ok  (0 black of 155 samples at 9.62 samples/s)
+a schedule takes over                                 ok  (0.6 s)
+the default playlist returns                          ok  (0.6 s)
+the picture is turned                                 ok  (0.2 s)
+the picture is straight again                         ok  (0.5 s)
+playback goes on past a broken video                  ok  (0.6 s)
+the CMS is told about the broken video                ok  (0.0 s)
+the new playlist plays                                ok  (0.6 s)
+the display is up to date                             ok  (0.2 s)
+the back key opens the menu                           ok  (2.0 s)
+the menu closes with the remote control               ok  (2.0 s)
+the scheduled video plays before disconnect           ok  (0.5 s)
+the schedule is still active offline                  ok
+scheduled playback lasts until the boundary           ok
+the default returns on time offline                   ok  (3.7 s)
+playback continues without the CMS                    ok  (red blue red blue red blue, 0 black of 40 samples at 3.29 samples/s)
+the app plays offline after a restart                 ok  (2.1 s)
+the app ends in a crash                               ok  (0.1 s)
+the app returns after a crash                         ok  (53.9 s)
+the device restarts                                   ok  (12.0 s)
+Android is ready                                      ok  (2.6 s)
+the app starts by itself and plays offline            ok  (4.6 s)
+changes arrive when the CMS is back                   ok  (8.6 s)
+the crash is reported to the CMS                      ok  (0.0 s)
+no other crash happened                               ok  (1 reported)
+the videos for the measurement arrive                 ok  (0.6 s)
+the player reports a measurement video                ok  (0.0 s)
+  PSS in MiB every 15 s: 49 48 40 48
+  highest PSS 49 MiB, highest RSS 181 MiB, processor 5.0 % of one core
+the same process played all the time                  ok
+a revoked display shows a pairing code                ok  (2.0 s)
+3 checks failed.

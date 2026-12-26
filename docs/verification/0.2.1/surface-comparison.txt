@@ -1,0 +1,24 @@
+Offline playback comparison, 26 December 2026 UTC
+ARM64 Android 15 phone, API 35, emulator 37.3.10, 1080 x 1920, host graphics
+Optimized diagnostic APK. Both modes select c2.goldfish.h264.decoder.
+Media3 reports use of a usable output in the waiting variant before preparation.
+The comparison APK was signed separately. Its test switch is absent from the player.
+A local CMS assigned red-2s.mp4 and blue-3s.mp4. The CMS was then stopped.
+Start each trial with the app force-stopped. Count from the first visible clip.
+Capture via adb screencap. Read one stable colour band for the current orientation.
+Surface count comes from the MediaCodec log for each startup process.
+
+Rotation  Wait for display    Decoder surfaces   Red   Blue   Black   Total
+       0  no                               2    42     51       0      93
+       0  yes                              1    33     51       0      84
+       0  no                               2    38     45       7      90
+       0  yes                              1    32     50       0      82
+       0  yes                              1    37     52       0      89
+      90  no                               2    38     30       5      73
+      90  yes                              1    42     42       0      84
+      90  no                               2    44     42       5      91
+      90  yes                              1    44     43       0      87
+      90  yes                              1    42     45       0      87
+
+Every black sample was also black at 81 points within the central video area.
+Sampling cannot detect every dropped or black frame.

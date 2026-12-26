@@ -30,8 +30,8 @@ on the Android TV 14 emulator. Check hardware decoding and automatic startup
 on your own displays before rolling out.
 
 The source on this branch builds the [0.2.1 candidate](docs/release-0.2.1.md).
-See [installation and upgrade instructions](docs/installation.md#player)
-for the APK that matches this checkout.
+See the [review findings and test results](docs/review-0.2.1.md) and
+[installation instructions](docs/installation.md#player) for this checkout.
 
 ## Quick start
 

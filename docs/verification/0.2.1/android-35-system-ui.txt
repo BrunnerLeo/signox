@@ -1,0 +1,22 @@
+Android 15 phone, API 35, ARM64, host graphics, 26 December 2026
+Diagnostic excerpts from the run with four failed screen checks.
+Times in logcat are local. Device timestamps use UTC+01:00.
+
+Android ActivityManager
+12-26 16:11:37.102 E/ActivityManager(  628): ANR in com.android.phone
+12-26 16:11:37.909 I/ActivityManager(  628): Posting BOOT_COMPLETED user #0
+12-26 16:11:41.586 E/ActivityManager(  628): ANR in com.android.phone
+12-26 16:11:46.198 E/ActivityManager(  628): ANR in com.android.systemui
+12-26 16:12:04.268 E/ActivityManager(  628): ANR in com.android.phone
+12-26 16:12:12.293 E/ActivityManager(  628): ANR in com.android.phone
+
+Foreground state during the failed checks, with object identifiers removed
+mCurrentFocus=Window{ Application Not Responding: com.android.systemui}
+  mFocusedApp=ActivityRecord{ org.signox.player/.MainActivity t51}
+
+The timeout screenshot showed the System UI dialog offering Close app or Wait.
+A later test of the diagnostic function on the same live dialog returned
+Diagnostic ', Android System UI is not responding'
+
+The display behind the dialog cannot be verified. No overlay was dismissed to
+make the checks pass. The output of this run is excluded from playback timings.

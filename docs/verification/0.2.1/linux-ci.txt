@@ -1,0 +1,39 @@
+Linux workflow https://github.com/BrunnerLeo/signox/actions/runs/51965475139
+Commit b9f3f2e4cb4bb94b1dedb8f7537bdf5f8d20276d4abbf3223f0c62083602dfc2
+
+test  success  2026-12-26T15:05:23Z to 2026-12-26T15:10:32Z  0 annotations
+  Run rustup toolchain install stable --profile minimal --component rustfmt,clippy && rustup default stable
+  Run Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+  Run cargo fmt --check
+  Run cargo clippy --locked --workspace --all-targets -- -D warnings
+  Server, dashboard and player
+  Native deployment
+  Dashboard in Chrome
+  HTTPS and IPv6 probes
+  Reject incomplete performance samples
+  License texts are up to date
+  Release APK (unsigned)
+
+container  success  2026-12-26T15:05:22Z to 2026-12-26T15:10:00Z  0 annotations
+  Minimal image with host backup storage
+  Run scripts/smoke-test.sh docker-ffmpeg
+
+Selected CI output
+rust: passed
+web: passed
+android: passed
+verify backup before restore                  ok
+restore brings back deleted content           ok
+All checks passed (native).
+ℹ pass 6
+ℹ fail 0
+Verified IPv6-only HTTP, authentication and health check
+Verified HTTPS, secure cookie, HSTS, password file, health-only port and bind conflict
+backup script and host bind mount             ok
+verify backup before restore                  ok
+restore brings back deleted content           ok
+All checks passed (docker).
+convert a portrait AVI without enlarging      ok
+verify backup before restore                  ok
+restore brings back deleted content           ok
+All checks passed (docker-ffmpeg).
