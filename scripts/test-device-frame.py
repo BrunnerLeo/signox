@@ -21,6 +21,36 @@ def screen(width, height, rgb, start=0, stop=1, *, vertical=False):
 
 
 class Capture(unittest.TestCase):
+    def device_helpers(self):
+        test = str(Path(__file__).with_name("device-test.py"))
+        with tempfile.TemporaryDirectory() as directory:
+            apk = str(Path(directory, "app.apk"))
+            with ZipFile(apk, "w") as archive:
+                archive.writestr("AndroidManifest.xml", b"manifest")
+                archive.writestr("classes.dex", b"code")
+            with patch.object(sys, "argv", [test, "--apk", apk]), \
+                    patch("subprocess.Popen", side_effect=AssertionError("unexpected process")):
+                return runpy.run_path(test)
+
+    def test_a_failed_screen_capture_still_reports_the_timeout(self):
+        until = self.device_helpers()["until"]
+        report = Mock()
+        with patch.dict(until.__globals__, check=report, Screen=Mock(side_effect=RuntimeError("short frame")),
+                        shot=Mock(side_effect=OSError("no space"))):
+            self.assertIsNone(until("offline", lambda: False, 0))
+        report.assert_called_once()
+        self.assertEqual(report.call_args.args[:2], ("offline", False))
+        self.assertIn("unavailable", report.call_args.args[2])
+
+    def test_crash_check_accepts_one_induced_error_only(self):
+        induced = self.device_helpers()["induced_crash"]
+        current = "The app restarted after android.app.RemoteServiceException at ActivityThread:1."
+        self.assertTrue(induced([current]))
+        self.assertTrue(induced(["The app restarted after an error: shell-induced crash"]))
+        self.assertFalse(induced([current, current]))
+        self.assertFalse(induced(["The app restarted after a native crash."]))
+        self.assertFalse(induced([]))
+
     def test_device_reset_never_starts_with_a_missing_or_malformed_apk(self):
         test = str(Path(__file__).with_name("device-test.py"))
         with tempfile.TemporaryDirectory() as directory:

@@ -85,14 +85,18 @@ def until(what, condition, seconds=30):
     while time.time() - start < seconds:
         try:
             value = condition()
-        except (RuntimeError, OSError):
+        except (RuntimeError, OSError, subprocess.SubprocessError):
             value = None
         if value:
             check(what, True, f"{time.time() - start:.1f} s")
             return value
         time.sleep(0.2)
-    shot("failed-" + re.sub(r"\W+", "-", what))
-    check(what, False, f"not within {seconds} s, screen: {Screen().colour()}")
+    try:
+        shot("failed-" + re.sub(r"\W+", "-", what))
+        screen = Screen().colour()
+    except (RuntimeError, OSError, subprocess.SubprocessError):
+        screen = "unavailable"
+    check(what, False, f"not within {seconds} s, screen: {screen}")
     return None
 
 
@@ -113,6 +117,17 @@ def running():
 
 def start_app():
     sh(f"am start -W -n {APP}/.MainActivity", check=True)
+
+
+def restart_offline():
+    sh(f"am force-stop {APP}", check=True)
+    start_app()
+
+
+def induced_crash(messages):
+    # New players send the exception type without the raw Android message.
+    return len(messages) == 1 and ("android.app.RemoteServiceException" in messages[0] or
+                                   "shell-induced crash" in messages[0])
 
 
 class Cms:
@@ -182,6 +197,14 @@ def colours(seconds, turned=False):
             seen.append(c)
     rate = count / (time.monotonic() - start)
     return seen, black, f"{black} black of {count} samples at {rate:.2f} samples/s"
+
+
+def sample_recovery(what, both=True):
+    seen, black, sample = colours(6)
+    # A deliberate process crash quarantines the active clip temporarily.
+    expected = {"red", "blue"}
+    valid = set(seen) == expected if both else bool(seen) and set(seen) <= expected
+    check(what, valid and not black, " ".join(seen) + ", " + sample)
 
 
 def cpu_ticks(pid):
@@ -290,8 +313,7 @@ def test(cms):
         else:
             update(cms, args.apk, device)
             cms.stop()
-        sh(f"am force-stop {APP}", check=True)
-        start_app()
+        restart_offline()
         until("the upgraded player starts offline", lambda: Screen().colour() in ("red", "blue"), 90)
         seen, black, sample = colours(12)
         check("both cached videos survive the upgrade offline", set(seen) == {"red", "blue"} and not black,
@@ -313,6 +335,23 @@ def test(cms):
     seen, black, sample = colours(16)
     check("videos and an image alternate", set(seen) == {"red", "blue", "poster"}, " ".join(seen))
     check("no black frames in sampled image transitions", black == 0, sample)
+
+    image_first = cms.playlist("Poster first", image, red, blue)
+    cms.call("PUT", "/api/settings", {"timezone": "UTC", "default_playlist_id": image_first})
+    until("the poster-first playlist is cached", lambda: cms.call("GET", f"/api/devices/{device}")["in_sync"]
+          and Screen().colour() == "poster")
+    cms.stop()
+    restart_offline()
+    def first_visible_clip():
+        colour = Screen().colour()
+        return colour if colour in ("poster", "red", "blue") else None
+    first = until("the mixed playlist starts offline", first_visible_clip)
+    check("the poster is the first visible clip", first == "poster", first)
+    seen, black, sample = colours(9)
+    check("both videos follow the poster offline", set(seen) == {"poster", "red", "blue"} and not black,
+          " ".join(seen) + ", " + sample)
+    cms.start()
+    cms.call("PUT", "/api/settings", {"timezone": "UTC", "default_playlist_id": loop})
 
     now = time.time()
     local = lambda s: time.strftime("%Y-%m-%dT%H:%M", time.gmtime(s))
@@ -336,6 +375,12 @@ def test(cms):
                 return s.colour(0.5, 0.5) != "black" and s.colour(0.05, 0.15) == "black"
             until("the picture is turned", turned)
             shot("5-turned")
+            cms.stop()
+            restart_offline()
+            until("the turned video starts offline", turned)
+            seen, black, sample = colours(6, turned=True)
+            check("the turned video loops offline", seen == ["red"] and not black, sample)
+            cms.start()
         else:
             until("the picture is straight again", lambda: (s := Screen()).colour(0.05) == "red" and
                   (s.width >= s.height or s.colour(0.85, 0.15) == "black"))
@@ -383,14 +428,16 @@ def test(cms):
         until("the default returns on time offline", lambda: Screen().colour() in ("red", "blue"), 12)
     seen, black, sample = colours(12)
     check("playback continues without the CMS", set(seen) == {"red", "blue"} and not black, " ".join(seen) + ", " + sample)
-    sh(f"am force-stop {APP}")
-    start_app()
-    until("the app plays offline after a restart", lambda: Screen().colour() in ("red", "blue"))
+    for attempt in (1, 2):
+        restart_offline()
+        until(f"the app plays offline after restart {attempt}", lambda: Screen().colour() in ("red", "blue"))
+        sample_recovery(f"both videos stay visible after restart {attempt}")
 
     pid = sh(f"pidof {APP}", check=True)
     sh(f"am crash {APP}", check=True)
     until("the app ends in a crash", lambda: sh(f"pidof {APP}") != pid, 10)
     until("the app returns after a crash", lambda: running() and sh(f"pidof {APP}") != pid and Screen().colour() in ("red", "blue"), 90)
+    sample_recovery("playback stays visible after the crash", both=False)
 
     if not args.no_reboot:
         boot = "cat /proc/sys/kernel/random/boot_id"
@@ -399,6 +446,7 @@ def test(cms):
         until("the device restarts", lambda: sh(boot) not in ("", old) or None, 120)
         until("Android is ready", lambda: sh("getprop sys.boot_completed") == "1", 180)
         until("the app starts by itself and plays offline", lambda: Screen().colour() in ("red", "blue"), 90)
+        sample_recovery("playback stays visible after reboot", both=False)
         shot("7-after-boot")
 
     cms.start()
@@ -406,8 +454,8 @@ def test(cms):
     until("changes arrive when the CMS is back", lambda: Screen().colour() == "green", 90)
     # The app reports its own crashes, so the one from above must arrive.
     crashes = lambda: [e["message"] for e in cms.call("GET", f"/api/devices/{device}/events") if e["code"] == "crash"]
-    until("the crash is reported to the CMS", crashes, 70)
-    check("no other crash happened", all("shell-induced" in m for m in crashes()), f"{len(crashes())} reported")
+    reported = until("the crash is reported to the CMS", crashes, 70) or []
+    check("no other crash happened", induced_crash(reported), f"{len(reported)} reported")
 
     if args.update_apk:
         update(cms, args.update_apk, device)
@@ -427,11 +475,12 @@ def test(cms):
     until("a revoked display shows a pairing code", lambda: texts().get("code"), 60)
 
 
-with tempfile.TemporaryDirectory() as folder:
-    cms = Cms(folder)
-    try:
-        test(cms)
-    finally:
-        cms.stop()
-print("All checks passed." if not failures else f"{failures} checks failed.")
-sys.exit(bool(failures))
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as folder:
+        cms = Cms(folder)
+        try:
+            test(cms)
+        finally:
+            cms.stop()
+    print("All checks passed." if not failures else f"{failures} checks failed.")
+    sys.exit(bool(failures))

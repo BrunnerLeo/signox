@@ -366,8 +366,11 @@ pair the older player and deliver the upgrade through the CMS. The test stops
 the server, restarts the upgraded player and samples both cached videos.
 Add `--offline-upgrade` to stop the server *before* installation and install
 over USB with `adb install -r` instead. Use `--offline-schedule` to cross a
-real schedule boundary while offline. Frame samples report their rate and
-cannot rule out a short transition missed between samples.
+real schedule boundary while offline. The test also starts a poster-first
+playlist and a rotated video with the CMS stopped. It samples playback after
+two forced restarts, a deliberate crash and a reboot. Android can delay or
+block automatic recovery. Frame samples report their rate and can miss brief
+interruptions between samples.
 
 On macOS, make a 4K version of the orange test image with
 `swift testdata/make-media.swift poster4k.png 230,170,30 3840x2160` in a
