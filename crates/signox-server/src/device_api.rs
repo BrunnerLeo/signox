@@ -339,21 +339,12 @@ pub async fn manifest(
     let mut stopping = app.stopping.subscribe();
     loop {
         changes.mark_unchanged();
-        let token_hash = device.token_hash.clone();
-        let id = device.id;
+        let device = device.clone();
         let content = app
             .db
             .call(move |c| {
-                // The credential may have been withdrawn while we were waiting.
-                let valid: bool = c
-                    .prepare_cached(
-                        "SELECT EXISTS (SELECT 1 FROM devices WHERE id = ?1 AND token_hash = ?2)",
-                    )?
-                    .query_row(params![id, &*token_hash], |r| r.get(0))?;
-                if !valid {
-                    return Err(device_revoked());
-                }
-                Content::load(c, id)?.ok_or_else(device_revoked)
+                device.check(c)?;
+                Content::load(c, device.id)?.ok_or_else(device_revoked)
             })
             .await?;
         let revision = content.revision();
@@ -380,6 +371,7 @@ pub async fn media(
     let (sha256, mime): (String, String) = app
         .db
         .call(move |c| {
+            device.check(c)?;
             c.prepare_cached(&format!(
                 "SELECT m.sha256, m.mime FROM media m WHERE m.id = ?2 AND EXISTS (
                      SELECT 1 FROM playlist_items i WHERE i.media_id = m.id AND i.playlist_id IN ({}))",
@@ -464,6 +456,7 @@ pub async fn status(
     app.db
         .call(move |conn| {
             let tx = conn.transaction()?;
+            device.check(&tx)?;
             tx.execute(
                 "UPDATE devices SET status = ?2, last_seen_at = ?3, clock_skew_ms = ?4 WHERE id = ?1",
                 params![device.id, json, now, input.clock_ms.saturating_sub(now)],

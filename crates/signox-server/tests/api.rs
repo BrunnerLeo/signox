@@ -920,6 +920,40 @@ async fn a_revoked_device_loses_access_and_can_be_replaced() {
 }
 
 #[tokio::test]
+async fn revocation_during_a_slow_status_upload_rejects_the_body() {
+    use tokio_stream::StreamExt;
+    let cms = Cms::new().await;
+    let (id, token) = cms.pair("Lobby").await;
+    let revoke = cms
+        .request("DELETE", &format!("/api/devices/{id}/credential"))
+        .body(Body::empty())
+        .unwrap();
+    let router = cms.router.clone();
+    // Axum authenticates the request before reading the first byte.
+    let report = tokio_stream::once(revoke).then(move |request| {
+        let router = router.clone();
+        async move {
+            send(&router, request).await.expect(204);
+            Ok::<_, std::io::Error>(
+                json!({"app_version":"stale","os_version":"14",
+                "playback":"idle","cache_bytes":1,"free_bytes":2,"pending_bytes":0,
+                "clock_ms":0,"events":[{"at":1,"code":"late","message":"stale"}]})
+                .to_string(),
+            )
+        }
+    });
+    let request = Request::post("/api/device/status")
+        .header("authorization", format!("Bearer {token}"))
+        .header("content-type", "application/json")
+        .body(Body::from_stream(report))
+        .unwrap();
+    send(&cms.router, request)
+        .await
+        .error(401, "device_revoked");
+    assert!(cms.get(&format!("/api/devices/{id}")).await.json()["status"].is_null());
+}
+
+#[tokio::test]
 async fn long_polling_answers_on_change_revocation_and_shutdown() {
     let cms = Cms::new().await;
     let (id, token) = cms.pair("TV").await;
@@ -945,11 +979,24 @@ async fn long_polling_answers_on_change_revocation_and_shutdown() {
             .await
             .expect("answers at once")
     };
-    let playlist = cms.playlist("P", &[]).await;
+    let file = cms.media("poster.png").await;
+    let playlist = cms.playlist("P", &[file]).await;
     let changed = delayed(Box::pin(cms.assign(id, Some(playlist))), &etag)
         .await
         .expect(200);
     assert_eq!(changed.json()["default_playlist"], playlist);
+    let etag = changed.headers["etag"].to_str().unwrap().to_owned();
+    let rename = async {
+        cms.call(
+            "PATCH",
+            &format!("/api/media/{file}"),
+            json!({"name":"New poster"}),
+        )
+        .await
+        .expect(200);
+    };
+    let changed = delayed(Box::pin(rename), &etag).await.expect(200);
+    assert_eq!(changed.json()["media"][0]["name"], "New poster");
     let etag = changed.headers["etag"].to_str().unwrap().to_owned();
     let revoke = async {
         drop(
@@ -1571,13 +1618,9 @@ async fn an_uploaded_app_is_offered_to_the_players_and_survives_a_backup() {
         manifest["app"],
         json!({"sha256": sha, "size": apk("one").len()})
     );
-    assert_eq!(
-        cms.device(&token, "/api/device/app", &[])
-            .await
-            .expect(200)
-            .body,
-        apk("one")
-    );
+    let file = cms.device(&token, "/api/device/app", &[]).await.expect(200);
+    assert_eq!(file.headers["cache-control"], "no-store");
+    assert_eq!(file.body, apk("one"));
     assert_eq!(
         cms.device(&token, "/api/device/app", &[("range", "bytes=4-")])
             .await

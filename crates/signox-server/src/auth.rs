@@ -491,9 +491,27 @@ pub async fn change_password(
 // ---- Devices -------------------------------------------------------------
 
 /// An authenticated player.
+#[derive(Clone)]
 pub struct Device {
     pub id: i64,
     pub token_hash: Arc<str>,
+}
+
+impl Device {
+    /// A revocation or replacement can happen while a handler is reading
+    /// the request or waiting for the database. Check under the same lock
+    /// as the operation, including the credential and not just the id.
+    pub fn check(&self, conn: &Connection) -> ApiResult<()> {
+        let valid: bool = conn
+            .prepare_cached(
+                "SELECT EXISTS (SELECT 1 FROM devices WHERE id = ?1 AND token_hash = ?2)",
+            )?
+            .query_row(params![self.id, &*self.token_hash], |r| r.get(0))?;
+        if !valid {
+            return Err(device_revoked());
+        }
+        Ok(())
+    }
 }
 
 /// Tells a player that its credential is gone for good, as opposed to a 401

@@ -323,7 +323,8 @@ pub async fn rename(
 ) -> ApiResult<Json<Media>> {
     let name = clean_label(&input.name, NAME_LEN)
         .ok_or_else(|| ApiError::invalid("name", "Enter a file name of up to 200 characters."))?;
-    app.db
+    let updated = app
+        .db
         .call(move |c| {
             c.execute(
                 "UPDATE media SET name = ?2 WHERE id = ?1",
@@ -331,7 +332,9 @@ pub async fn rename(
             )?;
             Ok(Json(find(c, id)?))
         })
-        .await
+        .await?;
+    app.changed();
+    Ok(updated)
 }
 
 pub async fn remove(State(app): State<Ctx>, _: Admin, Id(id): Id) -> ApiResult<StatusCode> {
@@ -365,13 +368,22 @@ pub async fn remove(State(app): State<Ctx>, _: Admin, Id(id): Id) -> ApiResult<S
 
 /// Streams a media file with support for `Range` requests.
 pub async fn serve_file(app: &App, sha256: &str, mime: &str, request: Request) -> Response {
-    serve(app.media_path(sha256), mime, request).await
+    let mut response = serve(app.media_path(sha256), mime, request).await;
+    // Only the media routes have immutable content behind a stable id.
+    // The app offer can change at the same URL.
+    if response.status().is_success() {
+        response.headers_mut().insert(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("private, max-age=31536000, immutable"),
+        );
+    }
+    response
 }
 
 pub(crate) async fn serve(path: std::path::PathBuf, mime: &str, request: Request) -> Response {
     let mime = mime.parse().expect("stored types are valid");
     let service = ServeFile::new_with_mime(&path, &mime).with_buf_chunk_size(128 * 1024);
-    let mut response = match service.oneshot(request).await {
+    let response = match service.oneshot(request).await {
         Ok(response) => response.map(Body::new),
         Err(never) => match never {},
     };
@@ -384,11 +396,6 @@ pub(crate) async fn serve(path: std::path::PathBuf, mime: &str, request: Request
         )
         .into_response();
     }
-    // The content behind an id never changes.
-    response.headers_mut().insert(
-        header::CACHE_CONTROL,
-        HeaderValue::from_static("private, max-age=31536000, immutable"),
-    );
     response
 }
 

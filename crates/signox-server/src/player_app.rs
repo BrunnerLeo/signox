@@ -177,10 +177,17 @@ pub async fn remove(State(app): State<Ctx>, _: Admin) -> ApiResult<StatusCode> {
 }
 
 /// The file for a paired player, with support for `Range`.
-pub async fn download(State(app): State<Ctx>, _: Device, request: Request) -> ApiResult<Response> {
+pub async fn download(
+    State(app): State<Ctx>,
+    device: Device,
+    request: Request,
+) -> ApiResult<Response> {
     let offered = app
         .db
-        .call(|c| Ok(load(c)?))
+        .call(move |c| {
+            device.check(c)?;
+            Ok(load(c)?)
+        })
         .await?
         .ok_or_else(|| ApiError::not_found("file"))?;
     Ok(serve(app.player_app_path(&offered.sha256), MIME, request).await)
