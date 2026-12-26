@@ -27,6 +27,10 @@ has 129 commits, 60 added during this review. It builds the same player
 and CMS. [CI for the device test revision](https://github.com/BrunnerLeo/signox/actions/runs/51967396040)
 passed with no annotations.
 
+[CI for the primary report](https://github.com/BrunnerLeo/signox/actions/runs/51988858878)
+also passed both jobs with zero annotations. A subsequent macOS fixture
+test and a software-graphics run exercised the same application code.
+
 ## Results
 
 | Check | Result |
@@ -36,6 +40,7 @@ passed with no annotations.
 | Accessibility | Browser tests checked computed control names, validation errors and Escape handling. A separate axe-core 4.14.1 run reported no violations on 12 views using WCAG 2.0 and 2.1 A/AA tags and best practices. Human assistive technology testing remains necessary. |
 | Android | 46 JVM tests and 98 Robolectric cases passed. Release lint, debug assembly and optimized release assembly passed. The Android lint task includes the Kotlin core sources. |
 | Packaging | Signature, aligned APK entries, certificate continuity with 0.2.0, version code, release notes, license notices and checksums passed. Packaging a clean source archive reproduced the exact signed APK. |
+| macOS test media | The generator compiled with warnings denied. The regression test decoded the replacement MP4, PNG and JPEG, checked cleanup and verified that failed writes preserved a file and a directory. |
 | Deployment | All 15 native checks passed, including a real restart, backup and restore. The unpacked native package also passed. Local IPv6, HTTPS, secure cookies, health-only port, HSTS and bind failure checks passed. |
 | Linux CI | Both jobs passed with zero annotations. Native smoke tests, both Compose images, a host-mounted backup and the FFmpeg conversion path ran on Linux x86-64. The CI release assembly used no signing key. |
 
@@ -71,6 +76,18 @@ found no local account paths or owner names.
 | Alerts | Reject invalid ports. Exercise certificate and request handling on loopback. | HTTP and HTTPS integration tests run without contacting an external recipient. |
 | Operations and builds | Check schema history, offline HTTPS fixtures, license coverage, signed APK identity, version increments and archive contents. Pin CI actions and image inputs. Remove local Rust paths and file ownership from native packages. | Release rejection tests, license checks, clean archive rebuild, package extraction and a new deployment against the unpacked files. |
 
+### macOS fixture generator
+
+The original generator produced four deprecation warnings on macOS 27
+and deleted the previous video before encoding. The updated tool uses the
+asynchronous writer on macOS 26 and later when built with Swift 6.2 or
+newer. It writes beside the destination, then renames the completed file.
+The [regression test](../scripts/test-make-media.sh) failed on the original
+warnings and passed on macOS 27.3.1 with Swift 6.4.4. The fallback writer
+also passed when selected in a temporary test copy on the same Mac.
+The unmodified source passed type checking with a macOS 14 deployment
+target. No older Mac was available for a runtime test.
+
 ## Playback investigations
 
 The signed build passed all 225 checks across the four host-graphics
@@ -101,6 +118,16 @@ zero black samples in 513 across six launches. Each used a single surface.
 Both paths used `c2.goldfish.h264.decoder`. The [comparison data](verification/0.2.1/surface-comparison.txt)
 cover normal and rotated output. The diagnostic switch is absent from the
 candidate.
+
+The [repeat with software graphics](verification/0.2.1/android-35-software.txt)
+used the candidate on a fresh Android 15 phone emulator with SwiftShader.
+It passed all 55 checks, including the offline upgrade and the loop that
+failed on the previous build. All 394 screen samples across 12 intervals
+showed content. The emulator process printed 66 H.264 `no frame!`
+messages during the run, which included a deliberately broken clip.
+The messages do not identify their source clip. FFmpeg decoded each of
+the three valid test clips and the 1080p measurement video with errors
+treated as fatal. The screen test does not measure individual dropped frames.
 
 The player now waits for an output surface before preparing video and
 preserves the position when it replaces a surface. A 15-second watchdog

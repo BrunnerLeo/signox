@@ -6,10 +6,12 @@
 
 The latest published release remains [0.2.0](https://github.com/BrunnerLeo/signox/releases/tag/v0.2.0).
 The candidate uses the same signing certificate and database schema.
-The review and primary verification window ran from 11:56 to 18:18 UTC
-on 26 December 2026. The elapsed time includes parallel jobs and waits
-for the test machine. This report brings the repository to 133 commits,
-64 in this review cycle. Use `git rev-list --count HEAD` at this revision.
+The primary review and verification ran from 11:56 to 18:18 UTC on
+26 December 2026. The additional Android 15 playback run finished at
+19:42 UTC. Elapsed time includes parallel jobs and waits for the test
+machine. The primary report covered 133 commits. This update brings the
+repository to 135 commits, 66 in this review cycle. Use
+`git rev-list --count HEAD` at this revision.
 
 ### What changed
 
@@ -45,11 +47,12 @@ current design and compatibility rules.
 
 ### Signed APK on Android
 
-**All 225 checks passed** in the four runs below. Each emulator used host
-graphics. Each player reported the expected SHA-256 for build 4. None of
-the 1,137 screen captures in 48 playback intervals showed black output.
-Capture rates varied from 0.93 to 5.28 samples per second. Sampling can
-miss brief interruptions.
+**All 280 checks passed in the five completed runs below.** Each player
+reported the expected SHA-256 for build 4. The four host-graphics runs
+covered 225 checks and 1,137 screen samples. The software-graphics run
+added 55 checks and 394 samples. None of the 1,531 samples in 60 playback
+intervals showed black output. Capture rates varied from 0.93 to 6.39
+samples per second. Sampling can miss brief interruptions.
 
 | Emulator and log | Checks passed | Black samples / total | After crash | After boot | After reconnect |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -57,6 +60,7 @@ miss brief interruptions.
 | [TV, Android 14 (API 34)](docs/verification/0.2.1/android-34-tv.txt) | 59 | 0 / 219 | 55.0 s | 13.4 s | 4.7 s |
 | [Phone, Android 15 (API 35)](docs/verification/0.2.1/android-35-phone.txt) | 55 | 0 / 235 | 54.9 s | 21.7 s | 6.8 s |
 | [TV, Android 16 (API 36)](docs/verification/0.2.1/android-36-tv.txt) | 59 | 0 / 181 | 56.1 s | 26.2 s | 5.6 s |
+| [Phone, Android 15 (API 35), software graphics](docs/verification/0.2.1/android-35-software.txt) | 55 | 0 / 394 | 54.1 s | 6.6 s | 8.2 s |
 
 The three time columns are elapsed times to visible playback after the
 process stopped, after Android declared itself ready and after the CMS
@@ -77,15 +81,18 @@ reported one deliberate crash and returned to pairing after revocation.
 
 [One-minute player measurements](docs/performance.md#player-measurements)
 recorded 48–52 MiB peak PSS, 173–186 MiB peak RSS and 10.1–11.4% of one
-emulated core on Android 14 through 16.
+emulated core on Android 14 through 16 with host graphics. The separate
+software-graphics run recorded 49 MiB peak PSS, 181 MiB peak RSS and 7.3%
+of one emulated core. These figures cover the app process only.
 The [failed runs and investigation](docs/review-0.2.1.md#playback-investigations)
 are recorded separately. One Android 15 run on this APK had four screen
 checks obscured by a System UI dialog. A repeat on the same APK passed with
 the original timeouts.
 
-An additional [software graphics startup](docs/verification/0.2.1/android-35-software-startup.txt)
-showed the same system dialog over the Android launcher. The player test
-could not start in that attempt. It contributed no playback measurements.
+An earlier [software graphics startup](docs/verification/0.2.1/android-35-software-startup.txt)
+showed the same system dialog over the Android launcher. It contributed no
+playback measurements. A fresh emulator completed the last row of the table
+after a host restart. The signed APK and test timeouts stayed the same.
 
 ### Deployment
 

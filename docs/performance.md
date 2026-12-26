@@ -68,6 +68,14 @@ as short samples under load. They do not predict resource needs on a TV.
 Android 8 ran the functional tests with a 48-megapixel image without the
 one-minute resource sample.
 
+An additional [Android 15 phone run with software graphics](verification/0.2.1/android-35-software.txt)
+used two virtual CPUs, 2560 MiB of guest RAM and a 1080 × 1920 display.
+The app reached 49 MiB PSS and 181 MiB RSS and used 7.3% of one emulated
+core. It alternated an eight-second 1080p H.264 test pattern at 30 fps
+and 7.18 Mbit/s with the 4K poster. Host load, graphics configuration and
+the video input differed from the earlier runs. These results cannot
+establish which renderer is faster.
+
 For each run, the [verification report](../BENCHMARK_REPORT.md) lists the
 screen checks and links to the original measurements. Testing a real device
 erases its existing Signox data and restarts it. Use a disposable device.
