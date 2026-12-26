@@ -6,7 +6,7 @@ especially valuable: name the model, the Android version and what worked.
 
 ## Set up
 
-You need Rust (stable), Node.js 24, Python 3 and OpenSSL; for the player also
+You need Rust (stable), Node.js 26, Python 3 and OpenSSL; for the player also
 JDK 17 or newer and the Android SDK with platform 36.
 
 ```sh
