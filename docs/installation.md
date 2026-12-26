@@ -360,3 +360,9 @@ Add `--offline-upgrade` to stop the server *before* installation and install
 over USB with `adb install -r` instead. Use `--offline-schedule` to cross a
 real schedule boundary while offline. Frame samples report their rate and
 cannot rule out a short transition missed between samples.
+
+On macOS, make a 4K version of the orange test image with
+`swift testdata/make-media.swift poster4k.png 230,170,30 3840x2160` in a
+scratch checkout. Pass `--large-image poster4k.png` to exercise the larger
+decoder input. Use `--video <video.mp4> --minutes 1` on a recent Android
+emulator to sample the player process while it loops that video and poster.

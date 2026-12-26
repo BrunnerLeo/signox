@@ -2,7 +2,7 @@
 """Tests the player on an Android device or emulator against a real CMS.
 
     python3 scripts/device-test.py [serial] [--apk path] [--upgrade-from older.apk] [--no-reboot] [--shots folder]
-        [--video file ... --minutes 5]
+        [--large-image poster4k.png] [--video file ... --minutes 5]
 
 Checks what is really on the screen. WARNING: removes an installed Signox
 player with all its content from the device, and restarts the device.
@@ -22,11 +22,16 @@ args.add_argument("--upgrade-from", help="pair on this older APK, then upgrade t
 args.add_argument("--offline-upgrade", action="store_true", help="install --apk over --upgrade-from with the CMS stopped")
 args.add_argument("--update-apk", help="a newer build with the same signature; the display must install it from the CMS")
 args.add_argument("--shots", help="folder for screenshots")
+args.add_argument("--large-image", help="use a larger orange poster PNG from testdata/make-media.swift")
 args.add_argument("--video", action="append", help="also measure with this file; can be repeated")
 args.add_argument("--minutes", type=float, default=1, help="duration of the measurement")
 args = args.parse_args()
 if args.offline_upgrade and not args.upgrade_from:
     sys.exit("--offline-upgrade requires --upgrade-from")
+if args.large_image and not os.path.isfile(args.large_image):
+    sys.exit("--large-image needs a PNG file")
+if args.video and (not 0 < args.minutes < float("inf") or any(not os.path.isfile(f) for f in args.video)):
+    sys.exit("--video needs an existing file and a positive measurement duration")
 sdk = os.environ.get("ANDROID_HOME", os.path.expanduser("~/Library/Android/sdk"))
 ADB = [f"{sdk}/platform-tools/adb"] + (["-s", args.serial] if args.serial else [])
 with socket.socket() as available:
@@ -181,8 +186,8 @@ def measure(minutes):
         info = sh(f"dumpsys meminfo {APP}")
         memory.append([int(re.search(rf"TOTAL {k}:\s+(\d+)", info)[1]) / 1024 for k in ("PSS", "RSS")])
     used = (cpu_ticks(pid) - before) / hz / (time.time() - start) * 100
-    print("  PSS in MB every 15 s:", " ".join(f"{m[0]:.0f}" for m in memory))
-    print(f"  highest PSS {max(m[0] for m in memory):.0f} MB, highest RSS {max(m[1] for m in memory):.0f} MB, "
+    print("  PSS in MiB every 15 s:", " ".join(f"{m[0]:.0f}" for m in memory))
+    print(f"  highest PSS {max(m[0] for m in memory):.0f} MiB, highest RSS {max(m[1] for m in memory):.0f} MiB, "
           f"processor {used:.1f} % of one core")
     check("the same process played all the time", sh(f"pidof {APP}") == pid)
 
@@ -249,7 +254,11 @@ def test(cms):
 
     red, blue = cms.upload("red-2s.mp4"), cms.upload("blue-3s.mp4")
     green = cms.upload("green-2s.mp4")
-    image = cms.upload("poster.png")
+    if args.large_image:
+        with open(args.large_image, "rb") as poster:
+            image = cms.upload("large-poster.png", poster.read())
+    else:
+        image = cms.upload("poster.png")
     cms.images = {image}
     loop = cms.playlist("Loop", red, blue)
     cms.call("PUT", "/api/settings", {"timezone": "UTC", "default_playlist_id": loop})
@@ -382,6 +391,10 @@ def test(cms):
         media = [cms.upload(os.path.basename(f), open(f, "rb").read()) for f in args.video]
         cms.playlist("Loop", *media, image, id=loop)
         until("the videos for the measurement arrive", lambda: cms.call("GET", f"/api/devices/{device}")["in_sync"], 300)
+        def playing_video():
+            status = cms.call("GET", f"/api/devices/{device}")["status"] or {}
+            return status.get("playback") == "playing" and status.get("media_id") in media
+        until("the player reports a measurement video", playing_video, 60)
         time.sleep(10)
         measure(args.minutes)
     cms.call("DELETE", f"/api/devices/{device}/credential")
