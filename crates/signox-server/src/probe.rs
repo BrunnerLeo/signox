@@ -18,7 +18,36 @@ pub struct Probe {
     pub codec: Option<String>,
 }
 
-type Checked<T> = Result<T, String>;
+/// Why a file is refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refusal {
+    /// A sentence for the administrator.
+    pub message: String,
+    /// The file may be a whole video in a format that the players cannot
+    /// show. Only then is converting it an answer; a damaged, incomplete or
+    /// oversized file stays refused.
+    pub other_format: bool,
+}
+
+impl Refusal {
+    fn other_format(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            other_format: true,
+        }
+    }
+}
+
+impl<T: Into<String>> From<T> for Refusal {
+    fn from(message: T) -> Self {
+        Self {
+            message: message.into(),
+            other_format: false,
+        }
+    }
+}
+
+type Checked<T> = Result<T, Refusal>;
 
 const TRUNCATED: &str = "The file is incomplete or damaged.";
 const MAX_IMAGE_PIXELS: usize = 64_000_000;
@@ -49,9 +78,9 @@ pub fn probe(path: &Path) -> Checked<Probe> {
     } else if head.starts_with(b"RIFF") && &head[8..12] == b"WEBP" {
         "image/webp"
     } else {
-        return Err(
-            "Unsupported file type. Upload MP4, MOV, WebM, JPEG, PNG or WebP files.".into(),
-        );
+        return Err(Refusal::other_format(
+            "Unsupported file type. Upload MP4, MOV, WebM, JPEG, PNG or WebP files.",
+        ));
     };
     if !image_is_complete(&mut file, len, mime, &head).map_err(broken)? {
         return Err(TRUNCATED.into());
@@ -64,7 +93,8 @@ pub fn probe(path: &Path) -> Checked<Probe> {
         return Err(format!(
             "The image has {}×{} pixels. The limit is 64 megapixels.",
             size.width, size.height
-        ));
+        )
+        .into());
     }
     Ok(Probe {
         kind: "image",
@@ -118,9 +148,9 @@ fn matroska(file: &mut (impl Read + Seek)) -> io::Result<Checked<Probe>> {
     file.seek(SeekFrom::Start(0))?;
     file.take(4096).read_to_end(&mut head)?;
     if !head.windows(4).any(|w| w == b"webm") {
-        return Ok(Err(
-            "Only WebM is supported, not other Matroska files.".into()
-        ));
+        return Ok(Err(Refusal::other_format(
+            "Only WebM is supported, not other Matroska files.",
+        )));
     }
     Ok(Ok(Probe {
         kind: "video",
@@ -224,10 +254,10 @@ fn mp4(file: &mut (impl Read + Seek), len: u64) -> io::Result<Checked<Probe>> {
     };
     let codec = video.codec.unwrap_or_default();
     if !VIDEO_CODECS.contains(&&codec) {
-        return Ok(Err(format!(
+        return Ok(Err(Refusal::other_format(format!(
             "The video codec “{}” does not play on Android. Convert the video to H.264.",
             codec.escape_ascii()
-        )));
+        ))));
     }
     Ok(Ok(Probe {
         kind: "video",
@@ -342,7 +372,26 @@ mod tests {
         let mut prores = fixture("red-2s.mp4");
         let at = prores.windows(4).rposition(|w| w == b"avc1").unwrap();
         prores[at..at + 4].copy_from_slice(b"apcn");
-        assert!(check(&prores).unwrap_err().contains("H.264"));
+        assert!(check(&prores).unwrap_err().message.contains("H.264"));
+    }
+
+    #[test]
+    fn says_whether_another_format_could_help() {
+        let other = |data: &[u8]| check(data).unwrap_err().other_format;
+        let video = fixture("red-2s.mp4");
+        let mut prores = video.clone();
+        let at = prores.windows(4).rposition(|w| w == b"avc1").unwrap();
+        prores[at..at + 4].copy_from_slice(b"apcn");
+        assert!(other(&prores));
+        assert!(other(b"RIFF\x10\0\0\0AVI LIST\0\0\0\0 an old video"));
+        // Converting would hide that these are cut off or too large.
+        assert!(!other(&video[..video.len() / 2]));
+        let image = fixture("poster.png");
+        assert!(!other(&image[..image.len() / 2]));
+        let mut bomb = image.clone();
+        bomb[16..24].copy_from_slice(&[0, 1, 0, 0, 0, 1, 0, 0]);
+        assert!(!other(&bomb));
+        assert!(!other(b"short"));
     }
 
     #[test]
@@ -362,6 +411,6 @@ mod tests {
     fn rejects_decompression_bombs() {
         let mut png = fixture("poster.png");
         png[16..24].copy_from_slice(&[0, 1, 0, 0, 0, 1, 0, 0]);
-        assert!(check(&png).unwrap_err().contains("megapixels"));
+        assert!(check(&png).unwrap_err().message.contains("megapixels"));
     }
 }

@@ -195,12 +195,16 @@ pub async fn upload(
         .await
         .map_err(ApiError::internal)?;
     let mut converted = false;
-    if let (Err(problem), Some(ffmpeg)) = (&probed, &app.config.ffmpeg) {
+    // Only a format that the players cannot show is a reason to convert. What
+    // is damaged, cut off or too large stays refused, with its own message.
+    if let (Err(problem), Some(ffmpeg)) = (&probed, &app.config.ffmpeg)
+        && problem.other_format
+    {
         let path = temp.0.clone();
-        let binary = tokio::task::spawn_blocking(move || convert::is_binary(&path))
+        let format = tokio::task::spawn_blocking(move || convert::container(&path))
             .await
             .map_err(ApiError::internal)??;
-        if binary {
+        if let Some(format) = format {
             // The result is at most as large as the original in nearly all cases.
             if app.free_bytes()?.0 < size.saturating_add(app.config.min_free_bytes) {
                 return Err(ApiError::new(
@@ -210,11 +214,12 @@ pub async fn upload(
                 ));
             }
             let result = TempFile(app.config.data_dir.join("tmp").join(secret()));
-            convert::to_mp4(ffmpeg, &temp.0, &result.0)
+            convert::to_mp4(ffmpeg, format, &temp.0, &result.0)
                 .await
                 .map_err(|reason| {
                     unsupported(format!(
-                        "{problem} Converting it did not work either: {reason}"
+                        "{} Converting it did not work either: {reason}",
+                        problem.message
                     ))
                 })?;
             let path = result.0.clone();
@@ -231,7 +236,7 @@ pub async fn upload(
             converted = true;
         }
     }
-    let info = probed.map_err(unsupported)?;
+    let info = probed.map_err(|refusal| unsupported(refusal.message))?;
 
     let target = app.media_path(&sha256);
     let media = app

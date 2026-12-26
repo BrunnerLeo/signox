@@ -1668,7 +1668,8 @@ async fn videos_that_do_not_play_are_converted_when_ffmpeg_is_there() {
     );
 
     let good = format!(
-        "cp '{}/../../testdata/media/red-2s.mp4' \"$last\"",
+        "echo \"$*\" > '{}/arguments'; cp '{}/../../testdata/media/red-2s.mp4' \"$last\"",
+        scripts.path().display(),
         env!("CARGO_MANIFEST_DIR")
     );
     let cms = with(&good).await;
@@ -1682,6 +1683,9 @@ async fn videos_that_do_not_play_are_converted_when_ffmpeg_is_there() {
         (&json!(true), &json!("avc1"), &json!("old.avi"))
     );
     assert_eq!(media["size"], fixture("red-2s.mp4").len());
+    // ffmpeg is told the container, so that it does not guess one.
+    let arguments = std::fs::read_to_string(scripts.path().join("arguments")).unwrap();
+    assert!(arguments.contains(" -f avi -i "), "{arguments}");
     // Stored and served is the result, under its own hash.
     let token = cms.pair("TV").await.1;
     let playlist = cms.playlist("P", &[media["id"].as_i64().unwrap()]).await;
@@ -1712,6 +1716,29 @@ async fn videos_that_do_not_play_are_converted_when_ffmpeg_is_there() {
         .error(422, "unsupported_media")["message"]
         .to_string();
     assert!(!message.contains("Converting"), "{message}");
+    // Neither does a playlist that looks binary, nor what was refused for
+    // another reason than its format.
+    std::fs::remove_file(scripts.path().join("arguments")).unwrap();
+    let hidden = b"#EXTM3U\n#EXTINF:1,\nfile:///etc/passwd\n#\0\xff".to_vec();
+    cms.upload("list.avi", hidden)
+        .await
+        .error(422, "unsupported_media");
+    let video = fixture("red-2s.mp4");
+    let message = cms
+        .upload("cut.mp4", video[..video.len() / 2].to_vec())
+        .await
+        .error(422, "unsupported_media")["message"]
+        .to_string();
+    assert!(message.contains("incomplete or damaged"), "{message}");
+    let mut large = fixture("poster.png");
+    large[16..24].copy_from_slice(&[0, 1, 0, 0, 0, 1, 0, 0]);
+    let message = cms
+        .upload("large.png", large)
+        .await
+        .error(422, "unsupported_media")["message"]
+        .to_string();
+    assert!(message.contains("64 megapixels"), "{message}");
+    assert!(!scripts.path().join("arguments").exists());
     let left = || {
         std::fs::read_dir(cms.dir.path().join("data/tmp"))
             .unwrap()
@@ -1720,7 +1747,7 @@ async fn videos_that_do_not_play_are_converted_when_ffmpeg_is_there() {
     assert_eq!(left(), 0);
 
     // A failure of ffmpeg is passed on, without the name of the temporary file.
-    let cms = with("echo \"$4: Invalid data found when processing input\" >&2; exit 1").await;
+    let cms = with("echo \"${11}: Invalid data found when processing input\" >&2; exit 1").await;
     let message = cms
         .upload("old.avi", avi())
         .await

@@ -53,8 +53,10 @@ Docker as well.
 ### Video conversion
 
 Signox stores H.264, HEVC, VP8, VP9 and AV1 as they are. With ffmpeg on the
-server, other videos are converted to H.264 (at most 1920×1080, 30 frames per
-second) while they are uploaded, instead of being refused. One conversion runs
+server, other videos are converted to H.264 (at most 1920×1080, or 1080×1920 for
+upright videos, never enlarged, 30 frames per second) while they are uploaded,
+instead of being refused. This applies to AVI, MOV, MKV, WMV, FLV, Ogg and
+MPEG files; a file that is damaged or cut off is refused as before. One conversion runs
 at a time, limited to an hour.
 
 The default image has no ffmpeg. Build the variant with it and give it more
