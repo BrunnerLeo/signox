@@ -32,9 +32,12 @@
 2. **HTTP is allowed**, because many local networks have no certificates.
    Then passwords, credentials and media cross the network readable. Use HTTPS
    outside a trusted network. The player accepts HTTP addresses too.
-3. **One role.** Every user is an administrator, and the dashboard manages only
-   one account. More can be created with `set-password`. There is no second
-   factor and no audit log.
+3. **One role.** All accounts have full administrative rights. Adding or
+   removing another operator requires your password. There is no second
+   factor. The activity view records the most recent 500 successful dashboard
+   actions and sign-ins. It is a troubleshooting aid. Entries are best effort,
+   can be changed by the database owner and do not cover failed requests,
+   thumbnail writes, automated device traffic or CLI changes.
 4. **Rate limits are per address and in memory.** A distributed attack is slowed
    only by the cost of Argon2. A restart resets the counters. Behind a proxy
    without `SIGNOX_TRUST_PROXY=true`, all users share one limit.

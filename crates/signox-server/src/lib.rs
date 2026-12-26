@@ -1,6 +1,8 @@
 //! Signox CMS: one process serving the management API, the device API, the
 //! media files and the dashboard.
 
+mod activity;
+mod admins;
 pub mod alerts;
 pub mod app;
 pub mod auth;

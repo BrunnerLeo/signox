@@ -165,6 +165,18 @@ docker compose up -d --build
 The database is migrated at the start. Going back to an older version needs the
 backup.
 
+## Administrators
+
+Use **Settings → Administrators** to give trusted operators individual
+sign-ins. Each has full access, including the ability to add and remove other
+administrators. Enter your own password to confirm account changes. Removing
+someone ends their browser sessions and keeps their content and displays.
+You cannot remove your own account.
+
+**Recent activity** shows sign-ins, sign-outs and dashboard changes.
+**Sessions → Sign out other sessions** ends your other browser sessions without
+affecting other administrators or paired players.
+
 ## Forgotten password
 
 ```sh

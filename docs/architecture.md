@@ -28,6 +28,12 @@ milliseconds. A mutex on the blocking pool replaces a connection pool. WAL
 allows backups during operation; `synchronous=FULL` makes a confirmed change
 survive a power failure.
 
+**Dashboard writes recheck the session** under the database lock after
+receiving a body or running a long conversion. Removing an account cascades
+to its sessions. The same lock orders entries in the recent activity view.
+Only the actor, time, a fixed action label and an optional numeric ID are
+recorded. A trigger bounds the history at 500 entries.
+
 **Media are named by their SHA-256** on the server and on the player. The name
 proves the content, cannot contain a path, and makes duplicates visible. The
 content behind a media id never changes, so caches never go stale.

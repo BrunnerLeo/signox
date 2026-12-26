@@ -109,15 +109,24 @@ impl GroupInput {
     }
 }
 
-async fn save(app: &Ctx, id: Option<i64>, input: GroupInput) -> ApiResult<Group> {
+async fn save(app: &Ctx, admin: Admin, id: Option<i64>, input: GroupInput) -> ApiResult<Group> {
     let group = app
         .db
-        .call(move |conn| {
-            let tx = conn.transaction()?;
-            let id = input.save(&tx, id)?;
-            tx.commit()?;
-            find(conn, id)
-        })
+        .change(
+            admin,
+            if id.is_some() {
+                "Updated group"
+            } else {
+                "Created group"
+            },
+            id,
+            move |conn| {
+                let tx = conn.transaction()?;
+                let id = input.save(&tx, id)?;
+                tx.commit()?;
+                find(conn, id)
+            },
+        )
         .await?;
     app.changed();
     Ok(group)
@@ -125,26 +134,29 @@ async fn save(app: &Ctx, id: Option<i64>, input: GroupInput) -> ApiResult<Group>
 
 pub async fn create(
     State(app): State<Ctx>,
-    _: Admin,
+    admin: Admin,
     Input(input): Input<GroupInput>,
 ) -> ApiResult<(StatusCode, Json<Group>)> {
-    Ok((StatusCode::CREATED, Json(save(&app, None, input).await?)))
+    Ok((
+        StatusCode::CREATED,
+        Json(save(&app, admin, None, input).await?),
+    ))
 }
 
 pub async fn update(
     State(app): State<Ctx>,
-    _: Admin,
+    admin: Admin,
     Id(id): Id,
     Input(input): Input<GroupInput>,
 ) -> ApiResult<Json<Group>> {
-    Ok(Json(save(&app, Some(id), input).await?))
+    Ok(Json(save(&app, admin, Some(id), input).await?))
 }
 
 /// Deletes a group, not its displays. Schedules that applied only to it are
 /// switched off, so that they do not silently match nothing.
-pub async fn remove(State(app): State<Ctx>, _: Admin, Id(id): Id) -> ApiResult<StatusCode> {
+pub async fn remove(State(app): State<Ctx>, admin: Admin, Id(id): Id) -> ApiResult<StatusCode> {
     app.db
-        .call(move |conn| {
+        .change(admin, "Removed group", Some(id), move |conn| {
             let tx = conn.transaction()?;
             if tx.execute("DELETE FROM device_groups WHERE id = ?1", [id])? == 0 {
                 return Err(ApiError::not_found("group"));

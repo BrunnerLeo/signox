@@ -1,4 +1,5 @@
 import { useRef, useState } from "preact/hooks";
+import { Accounts } from "./accounts";
 import { api, type PlayerApp, type PlaylistSummary, type Settings } from "./api";
 import { ago, bytes } from "./format";
 import { Await, Button, Confirm, Dialog, Field, type Question, toast, toastError, useLoad, useSubmit } from "./ui";
@@ -21,6 +22,7 @@ export function SettingsPage({ username }: { username: string }) {
             <Alerts key={`alerts ${JSON.stringify(settings)}`} settings={settings} onSaved={loaded.reload} />
             <Updates />
             <Password />
+            <Accounts />
             <section>
               <h2>Server</h2>
               <dl>

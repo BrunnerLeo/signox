@@ -196,44 +196,58 @@ impl ScheduleInput {
 
 pub async fn create(
     State(app): State<Ctx>,
-    _: Admin,
+    admin: Admin,
     Input(input): Input<ScheduleInput>,
 ) -> ApiResult<(StatusCode, Json<Schedule>)> {
-    let schedule = save(&app, None, input).await?;
+    let schedule = save(&app, admin, None, input).await?;
     Ok((StatusCode::CREATED, Json(schedule)))
 }
 
 pub async fn update(
     State(app): State<Ctx>,
-    _: Admin,
+    admin: Admin,
     Id(id): Id,
     Input(input): Input<ScheduleInput>,
 ) -> ApiResult<Json<Schedule>> {
-    Ok(Json(save(&app, Some(id), input).await?))
+    Ok(Json(save(&app, admin, Some(id), input).await?))
 }
 
-async fn save(app: &Ctx, id: Option<i64>, input: ScheduleInput) -> ApiResult<Schedule> {
+async fn save(
+    app: &Ctx,
+    admin: Admin,
+    id: Option<i64>,
+    input: ScheduleInput,
+) -> ApiResult<Schedule> {
     let schedule = app
         .db
-        .call(move |conn| {
-            let tx = conn.transaction()?;
-            let id = input.save(&tx, id)?;
-            tx.commit()?;
-            find(conn, id)
-        })
+        .change(
+            admin,
+            if id.is_some() {
+                "Updated schedule"
+            } else {
+                "Created schedule"
+            },
+            id,
+            move |conn| {
+                let tx = conn.transaction()?;
+                let id = input.save(&tx, id)?;
+                tx.commit()?;
+                find(conn, id)
+            },
+        )
         .await?;
     app.changed();
     Ok(schedule)
 }
 
-pub async fn remove(State(app): State<Ctx>, _: Admin, Id(id): Id) -> ApiResult<StatusCode> {
+pub async fn remove(State(app): State<Ctx>, admin: Admin, Id(id): Id) -> ApiResult<StatusCode> {
     app.db
-        .call(
-            move |conn| match conn.execute("DELETE FROM schedules WHERE id = ?1", [id])? {
-                0 => Err(ApiError::not_found("schedule")),
-                _ => Ok(()),
-            },
-        )
+        .change(admin, "Removed schedule", Some(id), move |conn| match conn
+            .execute("DELETE FROM schedules WHERE id = ?1", [id])?
+        {
+            0 => Err(ApiError::not_found("schedule")),
+            _ => Ok(()),
+        })
         .await?;
     app.changed();
     Ok(StatusCode::NO_CONTENT)

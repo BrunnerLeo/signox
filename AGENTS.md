@@ -36,6 +36,9 @@ of Android Studio works) and `ANDROID_HOME`.
 - **Management handlers** take `Admin`, device handlers take `Device`. Add new
   management endpoints to the list in
   `every_management_endpoint_needs_a_session`.
+- Use `Db::change` for dashboard edits so a session revoked during an upload
+  loses write access before publication. Activity labels must be static and
+  contain no user data or secrets.
 - **Changes that affect players** must call `app.changed()` after the commit.
 - **Active content on the player** changes only through `Agent.synchronise`,
   after all files are verified.

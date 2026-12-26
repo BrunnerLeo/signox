@@ -362,6 +362,112 @@ async fn changing_the_password_ends_other_sessions() {
 }
 
 #[tokio::test]
+async fn signing_out_while_uploading_prevents_publication() {
+    use tokio_stream::StreamExt;
+    let cms = Cms::new().await;
+    let logout = cms
+        .request("DELETE", "/api/session")
+        .body(Body::empty())
+        .unwrap();
+    let router = cms.router.clone();
+    let body = tokio_stream::once(logout).then(move |request| {
+        let router = router.clone();
+        async move {
+            send(&router, request).await.expect(204);
+            Ok::<_, std::io::Error>(fixture("poster.png"))
+        }
+    });
+    let request = cms
+        .request("POST", "/api/media?name=stale.png")
+        .body(Body::from_stream(body))
+        .unwrap();
+    send(&cms.router, request)
+        .await
+        .error(401, "unauthenticated");
+    assert_eq!(
+        std::fs::read_dir(cms.dir.path().join("data/media"))
+            .unwrap()
+            .count(),
+        0
+    );
+}
+
+#[tokio::test]
+async fn administrator_removal_revokes_sessions_and_keeps_history_without_content_or_secrets() {
+    let mut cms = Cms::new().await;
+    let admins = "/api/admins";
+    let first = cms.get(admins).await.expect(200).json();
+    assert_eq!(first[0]["current"], true);
+    let account =
+        json!({"username":"operator","password":"testing password","current_password":PASSWORD});
+    let created = cms.call("POST", admins, account).await.expect(201).json();
+    let id = created["id"].as_i64().unwrap();
+    let original = cms.cookie.clone();
+    let login = json!({"username":"operator","password":"testing password"});
+    let second = cookie(&cms.call("POST", "/api/session", login).await.expect(200));
+    cms.cookie.clone_from(&second);
+    cms.playlist("Private content label", &[]).await;
+    cms.cookie = original;
+    let confirmation = json!({"username":"operator","created_at":created["created_at"],"current_password":PASSWORD});
+    cms.call("DELETE", &format!("{admins}/{id}"), confirmation)
+        .await
+        .expect(204);
+    let listed = cms.get(admins).await.expect(200).json();
+    assert_eq!(listed.as_array().unwrap().len(), 1);
+    let history = cms.get("/api/activity").await.expect(200).json();
+    assert_eq!(history[0]["action"], "Removed administrator");
+    assert_eq!(history[1]["actor"], "operator");
+    assert_eq!(history[1]["action"], "Created playlist");
+    let before = history[1]["id"].as_i64().unwrap();
+    let older = cms
+        .get(&format!("/api/activity?before={before}"))
+        .await
+        .expect(200)
+        .json();
+    assert!(older[0]["id"].as_i64().unwrap() < before);
+    let everything = format!("{created}{listed}{history}");
+    for secret in [
+        PASSWORD,
+        "testing password",
+        "Private content label",
+        "password_hash",
+        "$argon2",
+        &second,
+    ] {
+        assert!(!everything.contains(secret));
+    }
+    cms.cookie = second;
+    cms.get("/api/settings").await.error(401, "unauthenticated");
+}
+
+#[tokio::test]
+async fn managing_administrators_needs_password_confirmation_and_cannot_remove_self() {
+    let cms = Cms::new().await;
+    let admins = "/api/admins";
+    let account =
+        json!({"username":"operator","password":"new password","current_password":"wrong"});
+    assert_eq!(
+        cms.call("POST", admins, account)
+            .await
+            .error(422, "invalid")["field"],
+        "current_password"
+    );
+    let account = json!({"username":"ADMIN","password":"new password","current_password":PASSWORD});
+    assert_eq!(
+        cms.call("POST", admins, account)
+            .await
+            .error(422, "invalid")["field"],
+        "username"
+    );
+    let me = &cms.get(admins).await.json()[0];
+    let input = json!({"username":me["username"],"created_at":me["created_at"],"current_password":PASSWORD});
+    cms.call("DELETE", &format!("{admins}/{}", me["id"]), input)
+        .await
+        .error(409, "cannot_remove_self");
+    assert_eq!(cms.get(admins).await.json().as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
 async fn every_management_endpoint_needs_a_session() {
     let mut cms = Cms::new().await;
     let (_, token) = cms.pair("TV").await;
@@ -370,6 +476,10 @@ async fn every_management_endpoint_needs_a_session() {
         ("GET", "/api/session"),
         ("DELETE", "/api/session"),
         ("PUT", "/api/account/password"),
+        ("GET", "/api/admins"),
+        ("POST", "/api/admins"),
+        ("DELETE", "/api/admins/1"),
+        ("GET", "/api/activity"),
         ("DELETE", "/api/account/other-sessions"),
         ("GET", "/api/overview"),
         ("GET", "/api/settings"),

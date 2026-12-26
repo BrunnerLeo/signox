@@ -36,7 +36,7 @@ const CSRF_HEADER: &str = "x-signox-request";
 // ---- Passwords -----------------------------------------------------------
 
 /// Argon2id with the crate defaults (19 MiB, 2 passes), as OWASP recommends.
-fn hash(password: &str) -> ApiResult<String> {
+pub(crate) fn hash(password: &str) -> ApiResult<String> {
     Argon2::default()
         .hash_password(password.as_bytes())
         .map(|h| h.to_string())
@@ -59,7 +59,7 @@ static DUMMY_HASH: LazyLock<String> =
 impl App {
     /// Runs password hashing off the async threads, at most two at a time to
     /// bound memory use.
-    async fn hashing<T: Send + 'static>(
+    pub(crate) async fn hashing<T: Send + 'static>(
         &self,
         f: impl FnOnce() -> T + Send + 'static,
     ) -> ApiResult<T> {
@@ -147,6 +147,58 @@ pub struct Admin {
     pub user_id: i64,
     pub username: String,
     token_hash: String,
+}
+
+impl Admin {
+    pub(crate) fn check(&self, conn: &Connection) -> ApiResult<()> {
+        let now = now_ms();
+        let active: bool = conn
+            .prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM sessions WHERE user_id = ?1 AND token_hash = ?2
+             AND created_at >= ?3 AND last_used_at >= ?4)",
+            )?
+            .query_row(
+                params![
+                    self.user_id,
+                    self.token_hash,
+                    now - SESSION_MAX_MS,
+                    now - SESSION_IDLE_MS
+                ],
+                |r| r.get(0),
+            )?;
+        if !active {
+            return Err(unauthenticated());
+        }
+        Ok(())
+    }
+
+    /// Sensitive actions require the acting administrator's password in
+    /// addition to the session. A reset invalidates that session as well.
+    pub(crate) async fn confirm(&self, app: &App, password: String) -> ApiResult<String> {
+        let user_id = self.user_id;
+        let current: String = app
+            .db
+            .call(move |c| {
+                c.query_row(
+                    "SELECT password_hash FROM users WHERE id = ?1",
+                    [user_id],
+                    |r| r.get(0),
+                )
+                .optional()?
+                .ok_or_else(unauthenticated)
+            })
+            .await?;
+        app.hashing(move || {
+            if password.len() > 1024 || !verify(&password, &current) {
+                return Err(ApiError::invalid(
+                    "current_password",
+                    "The current password is wrong.",
+                ));
+            }
+            Ok(current)
+        })
+        .await?
+    }
 }
 
 fn unauthenticated() -> ApiError {
@@ -249,6 +301,7 @@ async fn start_session(
 ) -> ApiResult<Response> {
     let token = secret();
     let token_hash = sha256_hex(token.as_bytes());
+    let actor = username.clone();
     app.db
         .call(move |conn| {
             let now = now_ms();
@@ -265,6 +318,7 @@ async fn start_session(
             {
                 return Err(unauthenticated());
             }
+            crate::activity::record(conn, &actor, "Signed in", None);
             Ok(())
         })
         .await?;
@@ -403,19 +457,24 @@ pub async fn session(State(app): State<Ctx>, admin: Admin) -> ApiResult<Json<ser
 
 pub async fn logout_others(State(app): State<Ctx>, admin: Admin) -> ApiResult<StatusCode> {
     app.db
-        .call(move |conn| {
-            conn.execute(
-                "DELETE FROM sessions WHERE user_id = ?1 AND token_hash <> ?2",
-                params![admin.user_id, admin.token_hash],
-            )?;
-            Ok(StatusCode::NO_CONTENT)
-        })
+        .change(
+            admin.clone(),
+            "Signed out other sessions",
+            None,
+            move |conn| {
+                conn.execute(
+                    "DELETE FROM sessions WHERE user_id = ?1 AND token_hash <> ?2",
+                    params![admin.user_id, admin.token_hash],
+                )?;
+                Ok(StatusCode::NO_CONTENT)
+            },
+        )
         .await
 }
 
 pub async fn logout(State(app): State<Ctx>, admin: Admin) -> ApiResult<Response> {
     app.db
-        .call(move |c| {
+        .change(admin.clone(), "Signed out", None, move |c| {
             Ok(c.execute(
                 "DELETE FROM sessions WHERE token_hash = ?1",
                 [admin.token_hash],
@@ -445,29 +504,10 @@ pub async fn change_password(
     app.limits.check(Limit::Password, ip)?;
     check_password_rules(&input.password)?;
     let user_id = admin.user_id;
-    let current: String = app
-        .db
-        .call(move |c| {
-            Ok(c.query_row(
-                "SELECT password_hash FROM users WHERE id = ?1",
-                [user_id],
-                |r| r.get(0),
-            )?)
-        })
-        .await?;
-    let (current, new_hash) = app
-        .hashing(move || {
-            if !verify(&input.current_password, &current) {
-                return Err(ApiError::invalid(
-                    "current_password",
-                    "The current password is wrong.",
-                ));
-            }
-            Ok((current, hash(&input.password)?))
-        })
-        .await??;
+    let current = admin.confirm(&app, input.current_password).await?;
+    let new_hash = app.hashing(move || hash(&input.password)).await??;
     app.db
-        .call(move |conn| {
+        .change(admin.clone(), "Changed password", None, move |conn| {
             let tx = conn.transaction()?;
             if tx.execute(
                 "UPDATE users SET password_hash = ?2 WHERE id = ?1 AND password_hash = ?3

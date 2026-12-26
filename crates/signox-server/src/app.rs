@@ -18,7 +18,7 @@ use tokio::sync::{Semaphore, watch};
 use tower_http::{services::ServeDir, set_header::SetResponseHeaderLayer};
 
 use crate::{
-    auth,
+    activity, admins, auth,
     config::Config,
     db::Db,
     device_api, devices,
@@ -182,6 +182,9 @@ pub fn router(app: Ctx) -> Router {
         )
         .route("/api/account/password", put(auth::change_password))
         .route("/api/account/other-sessions", delete(auth::logout_others))
+        .route("/api/admins", get(admins::list).post(admins::create))
+        .route("/api/admins/{id}", delete(admins::remove))
+        .route("/api/activity", get(activity::list))
         .route("/api/overview", get(settings::overview))
         .route("/api/settings", get(settings::show).put(settings::update))
         .route("/api/settings/alert-test", post(settings::test_alert))

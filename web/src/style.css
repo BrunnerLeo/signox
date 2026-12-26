@@ -286,6 +286,13 @@ progress { width: 10rem; height: 0.6rem; accent-color: var(--petrol); }
 .settings section > p { margin-bottom: 0.75rem; }
 .settings section > dl + p { margin: 0.75rem 0 0; }
 .settings .button { justify-self: start; }
+.accounts, .history { overflow-wrap: anywhere; }
+.accounts li, .history li { border-top: 1px solid var(--line); padding: 0.6rem 0; }
+.accounts li { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+.accounts li small, .history time { display: block; color: var(--soft); }
+.history li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 0 0.75rem; }
+.history time { grid-column: 1 / -1; font-size: 0.9375rem; }
+.history-nav { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 1rem; }
 
 /* ---- Sign in: a test card before the programme starts ---- */
 .signin { display: flex; flex-direction: column; min-height: 100vh; }

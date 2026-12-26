@@ -203,6 +203,20 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 
 type User = { username: string };
 
+export interface Administrator extends User {
+  id: number;
+  created_at: number;
+  current: boolean;
+}
+
+export interface Activity {
+  id: number;
+  at: number;
+  actor: string;
+  action: string;
+  subject_id: number | null;
+}
+
 export const api = {
   setupNeeded: () => call<{ needed: boolean }>("GET", "/setup"),
   setup: (input: { setup_code: string; username: string; password: string }) => call<User>("POST", "/setup", input),
@@ -212,6 +226,12 @@ export const api = {
   logout: () => call<void>("DELETE", "/session"),
   changePassword: (input: { current_password: string; password: string }) =>
     call<void>("PUT", "/account/password", input),
+  admins: () => call<Administrator[]>("GET", "/admins"),
+  addAdmin: (input: { username: string; password: string; current_password: string }) =>
+    call<Administrator>("POST", "/admins", input),
+  removeAdmin: ({ id, username, created_at }: Administrator, current_password: string) =>
+    call<void>("DELETE", `/admins/${id}`, { username, created_at, current_password }),
+  activity: (before?: number) => call<Activity[]>("GET", before ? `/activity?before=${before}` : "/activity"),
 
   overview: () => call<Overview>("GET", "/overview"),
   settings: () => call<Settings>("GET", "/settings"),

@@ -26,9 +26,18 @@ the header `X-Signox-Request: 1`, which protects against cross-site requests.
 | `DELETE /api/account/other-sessions` | – | Ends every other session for the current administrator (204) |
 | `DELETE /api/session` | – | Signs out |
 | `PUT /api/account/password` | `current_password`, `password` | Ends all other sessions |
+| `GET /api/admins` | – | List of `{id, username, created_at, current}` |
+| `POST /api/admins` | `username`, `password`, `current_password` | Creates another full administrator (201) |
+| `DELETE /api/admins/{id}` | `username`, `created_at`, `current_password` | Removes another account and ends its sessions (204) |
+| `GET /api/activity?before=<id>` | – | Up to 50 entries, newest first. Omit `before` for the latest page. |
 
 Password endpoints allow 5 attempts per address, then one every 12 seconds
 (`429` with `Retry-After`).
+
+Use the signed-in operator's password for `current_password`. A removal must
+match the listed username and creation time and cannot target the current
+account. Activity entries contain `id`, `at`, `actor`, `action` and an optional
+numeric `subject_id`. The CMS keeps the latest 500 entries.
 
 ### Media
 

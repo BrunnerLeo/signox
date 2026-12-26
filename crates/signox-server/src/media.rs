@@ -173,7 +173,7 @@ pub(crate) async fn receive(
 /// has been completely received, checked and flushed to disk.
 pub async fn upload(
     State(app): State<Ctx>,
-    _: Admin,
+    admin: Admin,
     Query(query): Query<UploadQuery>,
     headers: HeaderMap,
     body: Body,
@@ -233,7 +233,9 @@ pub async fn upload(
     let target = app.media_path(&sha256);
     let media = app
         .db
-        .call(move |conn| store(conn, &temp, &target, &name, size, &sha256, &info))
+        .change(admin, "Uploaded media", None, move |conn| {
+            store(conn, &temp, &target, &name, size, &sha256, &info)
+        })
         .await?;
     Ok((StatusCode::CREATED, Json(Uploaded { media, converted })))
 }
@@ -309,7 +311,7 @@ pub struct RenameInput {
 
 pub async fn rename(
     State(app): State<Ctx>,
-    _: Admin,
+    admin: Admin,
     Id(id): Id,
     Input(input): Input<RenameInput>,
 ) -> ApiResult<Json<Media>> {
@@ -317,7 +319,7 @@ pub async fn rename(
         .ok_or_else(|| ApiError::invalid("name", "Enter a file name of up to 200 characters."))?;
     let updated = app
         .db
-        .call(move |c| {
+        .change(admin, "Renamed media", Some(id), move |c| {
             c.execute(
                 "UPDATE media SET name = ?2 WHERE id = ?1",
                 params![id, name],
@@ -329,10 +331,10 @@ pub async fn rename(
     Ok(updated)
 }
 
-pub async fn remove(State(app): State<Ctx>, _: Admin, Id(id): Id) -> ApiResult<StatusCode> {
+pub async fn remove(State(app): State<Ctx>, admin: Admin, Id(id): Id) -> ApiResult<StatusCode> {
     let state = app.clone();
     app.db
-        .call(move |conn| {
+        .change(admin, "Removed media", Some(id), move |conn| {
             let media = find(conn, id)?;
             if !media.used_in.is_empty() {
                 return Err(ApiError::conflict(
@@ -419,7 +421,7 @@ pub async fn thumbnail(State(app): State<Ctx>, _: Admin, Id(id): Id) -> ApiResul
 /// video decoder out of the server.
 pub async fn set_thumbnail(
     State(app): State<Ctx>,
-    _: Admin,
+    admin: Admin,
     Id(id): Id,
     data: Bytes,
 ) -> ApiResult<StatusCode> {
@@ -435,6 +437,7 @@ pub async fn set_thumbnail(
     let path = app.thumb_path(id);
     app.db
         .call(move |c| {
+            admin.check(c)?;
             find(c, id)?;
             std::fs::write(path, data)?;
             c.execute("UPDATE media SET has_thumb = 1 WHERE id = ?1", [id])?;

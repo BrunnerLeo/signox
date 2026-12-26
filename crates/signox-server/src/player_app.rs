@@ -216,7 +216,7 @@ fn current(conn: &Connection, expected: Option<String>) -> ApiResult<Option<Play
 
 pub async fn upload(
     State(app): State<Ctx>,
-    _: Admin,
+    admin: Admin,
     Query(query): Query<UploadQuery>,
     headers: HeaderMap,
     body: Body,
@@ -238,7 +238,7 @@ pub async fn upload(
     let state = app.clone();
     let saved = app
         .db
-        .call(move |conn| {
+        .change(admin, "Offered player update", query.pilot_device_id, move |conn| {
             let old = current(conn, query.expected)?;
             if let Some(id) = query.pilot_device_id
                 && !conn.query_row(
@@ -278,12 +278,12 @@ pub struct Promote {
 /// Widen the existing offer only after that exact file was reported installed.
 pub async fn promote(
     State(app): State<Ctx>,
-    _: Admin,
+    admin: Admin,
     Input(input): Input<Promote>,
 ) -> ApiResult<Json<Option<Overview>>> {
     let saved = app
         .db
-        .call(move |conn| {
+        .change(admin, "Offered update to all displays", None, move |conn| {
             let mut offer = overview(conn)?.ok_or_else(changed)?;
             if offer.revision != input.revision || offer.app.pilot_device_id.is_none() {
                 return Err(changed());
@@ -311,12 +311,12 @@ pub struct RemoveQuery {
 /// Stops offering the file. Displays keep what they have installed.
 pub async fn remove(
     State(app): State<Ctx>,
-    _: Admin,
+    admin: Admin,
     Query(query): Query<RemoveQuery>,
 ) -> ApiResult<StatusCode> {
     let state = app.clone();
     app.db
-        .call(move |conn| {
+        .change(admin, "Stopped player update", None, move |conn| {
             if let Some(old) = current(conn, query.expected)? {
                 conn.execute("DELETE FROM settings WHERE key = ?1", [KEY])?;
                 let _ = std::fs::remove_file(state.player_app_path(&old.sha256));
