@@ -45,6 +45,7 @@ pub struct App {
     /// Last contact per device. Kept in memory because players make contact
     /// far more often than is worth writing to disk.
     last_seen: Mutex<HashMap<i64, i64>>,
+    pub(crate) started_at: i64,
     _lock: fs::File,
 }
 
@@ -86,6 +87,7 @@ impl App {
             changes: watch::Sender::new(0),
             stopping: watch::Sender::new(false),
             last_seen: Mutex::default(),
+            started_at: now_ms(),
             _lock: lock,
             db,
             config,
@@ -173,6 +175,7 @@ pub fn router(app: Ctx) -> Router {
         .route("/api/account/password", put(auth::change_password))
         .route("/api/overview", get(settings::overview))
         .route("/api/settings", get(settings::show).put(settings::update))
+        .route("/api/settings/alert-test", post(settings::test_alert))
         .route("/api/media", get(media::list))
         .route(
             "/api/media/{id}",

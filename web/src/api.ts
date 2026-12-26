@@ -117,6 +117,8 @@ export interface Timeline {
 export interface Settings {
   timezone: string;
   default_playlist_id: number | null;
+  alert_webhook_url: string | null;
+  alert_after_minutes: number;
 }
 
 export interface Overview {
@@ -190,6 +192,7 @@ export const api = {
   overview: () => call<Overview>("GET", "/overview"),
   settings: () => call<Settings>("GET", "/settings"),
   saveSettings: (input: Settings) => call<Settings>("PUT", "/settings", input),
+  testAlert: () => call<void>("POST", "/settings/alert-test"),
 
   media: () => call<Media[]>("GET", "/media"),
   renameMedia: (id: number, name: string) => call<Media>("PATCH", `/media/${id}`, { name }),

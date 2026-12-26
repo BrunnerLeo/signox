@@ -20,7 +20,7 @@ use crate::{
 
 /// Players make contact at least every 60 seconds, so this tolerates one
 /// missed report.
-const ONLINE_MS: i64 = 100_000;
+pub(crate) const ONLINE_MS: i64 = 100_000;
 
 #[derive(Serialize)]
 pub struct Device {
@@ -174,7 +174,7 @@ pub async fn pair(
                 Some(id) => {
                     let updated = tx.execute(
                         "UPDATE devices SET token_hash = ?2, model = ?3, status = NULL, last_seen_at = NULL,
-                         clock_skew_ms = NULL WHERE id = ?1",
+                         clock_skew_ms = NULL, offline_alert_at = NULL WHERE id = ?1",
                         params![id, secret_hash, model],
                     )?;
                     if updated == 0 {
@@ -278,7 +278,10 @@ pub async fn remove(State(app): State<Ctx>, _: Admin, Id(id): Id) -> ApiResult<S
 pub async fn revoke(State(app): State<Ctx>, _: Admin, Id(id): Id) -> ApiResult<StatusCode> {
     app.db
         .call(move |c| {
-            match c.execute("UPDATE devices SET token_hash = NULL WHERE id = ?1", [id])? {
+            match c.execute(
+                "UPDATE devices SET token_hash = NULL, offline_alert_at = NULL WHERE id = ?1",
+                [id],
+            )? {
                 0 => Err(ApiError::not_found("display")),
                 _ => Ok(()),
             }

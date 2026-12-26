@@ -1,19 +1,30 @@
-use axum::{Json, extract::State};
+use axum::{Json, extract::State, http::StatusCode};
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 
 use crate::{
     app::Ctx,
     auth::Admin,
     error::{ApiError, ApiResult, Input},
-    playlists,
+    playlists, webhook,
 };
 
-/// Defaults for displays that do not set their own value.
+/// Defaults for displays that do not set their own value, and what applies to
+/// the whole installation.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Settings {
     pub timezone: String,
     pub default_playlist_id: Option<i64>,
+    /// Receives a message when a display stops making contact.
+    #[serde(default)]
+    pub alert_webhook_url: Option<String>,
+    #[serde(default = "five")]
+    pub alert_after_minutes: i64,
+}
+
+fn five() -> i64 {
+    5
 }
 
 pub fn load(conn: &Connection) -> rusqlite::Result<Settings> {
@@ -25,6 +36,10 @@ pub fn load(conn: &Connection) -> rusqlite::Result<Settings> {
     Ok(Settings {
         timezone: get("timezone")?.unwrap_or_else(|| "UTC".into()),
         default_playlist_id: get("default_playlist_id")?.and_then(|v| v.parse().ok()),
+        alert_webhook_url: get("alert_webhook_url")?,
+        alert_after_minutes: get("alert_after_minutes")?
+            .and_then(|v| v.parse().ok())
+            .unwrap_or_else(five),
     })
 }
 
@@ -41,9 +56,30 @@ pub async fn show(State(app): State<Ctx>, _: Admin) -> ApiResult<Json<Settings>>
 pub async fn update(
     State(app): State<Ctx>,
     _: Admin,
-    Input(input): Input<Settings>,
+    Input(mut input): Input<Settings>,
 ) -> ApiResult<Json<Settings>> {
     check_timezone(&input.timezone)?;
+    input.alert_webhook_url = input
+        .alert_webhook_url
+        .map(|url| url.trim().to_owned())
+        .filter(|url| !url.is_empty());
+    if input
+        .alert_webhook_url
+        .as_deref()
+        .is_some_and(|url| !webhook::is_valid(url))
+    {
+        return Err(ApiError::invalid(
+            "alert_webhook_url",
+            "Enter an address that starts with https:// or http://.",
+        ));
+    }
+    // Displays report every minute, so anything shorter would be a false alarm.
+    if !(2..=1440).contains(&input.alert_after_minutes) {
+        return Err(ApiError::invalid(
+            "alert_after_minutes",
+            "Choose between 2 minutes and 24 hours (1440 minutes).",
+        ));
+    }
     let saved = app
         .db
         .call(move |conn| {
@@ -51,19 +87,23 @@ pub async fn update(
             if let Some(id) = input.default_playlist_id {
                 playlists::require(&tx, "default_playlist_id", id)?;
             }
-            tx.execute(
-                "DELETE FROM settings WHERE key IN ('timezone', 'default_playlist_id')",
-                [],
-            )?;
-            tx.execute(
-                "INSERT INTO settings VALUES ('timezone', ?1)",
-                [&input.timezone],
-            )?;
-            if let Some(id) = input.default_playlist_id {
-                tx.execute(
-                    "INSERT INTO settings VALUES ('default_playlist_id', ?1)",
-                    [id.to_string()],
-                )?;
+            let values = [
+                ("timezone", Some(input.timezone)),
+                (
+                    "default_playlist_id",
+                    input.default_playlist_id.map(|id| id.to_string()),
+                ),
+                ("alert_webhook_url", input.alert_webhook_url),
+                (
+                    "alert_after_minutes",
+                    Some(input.alert_after_minutes.to_string()),
+                ),
+            ];
+            for (key, value) in values {
+                tx.execute("DELETE FROM settings WHERE key = ?1", [key])?;
+                if let Some(value) = value {
+                    tx.execute("INSERT INTO settings VALUES (?1, ?2)", [key, &value])?;
+                }
             }
             tx.commit()?;
             Ok(load(conn)?)
@@ -71,6 +111,21 @@ pub async fn update(
         .await?;
     app.changed();
     Ok(Json(saved))
+}
+
+/// Sends a message to the saved webhook, so that the administrator sees where
+/// alerts arrive before one is needed.
+pub async fn test_alert(State(app): State<Ctx>, _: Admin) -> ApiResult<StatusCode> {
+    let url = app
+        .db
+        .call(|c| Ok(load(c)?.alert_webhook_url))
+        .await?
+        .ok_or_else(|| ApiError::invalid("alert_webhook_url", "Save a webhook address first."))?;
+    let body = json!({ "event": "test", "text": "This is a test message from Signox." });
+    webhook::post_json(&url, &body)
+        .await
+        .map_err(|problem| ApiError::new(StatusCode::BAD_GATEWAY, "webhook_failed", problem))?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Serialize)]

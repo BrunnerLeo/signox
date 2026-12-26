@@ -9,7 +9,11 @@ use crate::error::{ApiError, ApiResult};
 
 /// Applied in order; `PRAGMA user_version` counts the ones already applied.
 /// Never edit an entry that has been released, append a new one.
-const MIGRATIONS: &[&str] = &[include_str!("schema.sql")];
+const MIGRATIONS: &[&str] = &[
+    include_str!("schema.sql"),
+    // When the alert for a missing display was sent: the time of its last contact.
+    "ALTER TABLE devices ADD COLUMN offline_alert_at INTEGER;",
+];
 
 /// One SQLite connection. Statements are short, so a mutex on the blocking
 /// pool is simpler than a connection pool and uses less memory.

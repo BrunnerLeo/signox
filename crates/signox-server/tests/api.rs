@@ -10,6 +10,7 @@ use axum::{
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use signox_server::{
+    alerts,
     app::{App, Ctx, router},
     backup,
     config::Config,
@@ -371,6 +372,7 @@ async fn every_management_endpoint_needs_a_session() {
         ("GET", "/api/overview"),
         ("GET", "/api/settings"),
         ("PUT", "/api/settings"),
+        ("POST", "/api/settings/alert-test"),
         ("GET", "/api/media"),
         ("POST", "/api/media?name=a"),
         ("PATCH", "/api/media/1"),
@@ -1145,4 +1147,171 @@ async fn health_and_unknown_endpoints() {
     cms.call("PATCH", "/api/playlists", json!({}))
         .await
         .expect(405);
+}
+
+// ---- Alerts ------------------------------------------------------------------
+
+/// Answers every request with `status` and passes on the bodies it received.
+async fn webhook_receiver(status: u16) -> (String, tokio::sync::mpsc::UnboundedReceiver<Value>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!(
+        "http://{}/hook?token=secret",
+        listener.local_addr().unwrap()
+    );
+    let (sender, receiver) = tokio::sync::mpsc::unbounded_channel();
+    tokio::spawn(async move {
+        loop {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            let body = loop {
+                let mut buffer = [0; 4096];
+                let n = stream.read(&mut buffer).await.unwrap();
+                request.extend_from_slice(&buffer[..n]);
+                let text = String::from_utf8_lossy(&request).into_owned();
+                if let Some((head, body)) = text.split_once("\r\n\r\n") {
+                    assert!(
+                        head.starts_with("POST /hook?token=secret HTTP/1.1\r\n"),
+                        "{head}"
+                    );
+                    let length: usize = head
+                        .lines()
+                        .find_map(|l| l.strip_prefix("Content-Length: "))
+                        .unwrap()
+                        .parse()
+                        .unwrap();
+                    if body.len() >= length {
+                        break body.to_owned();
+                    }
+                }
+            };
+            let answer = format!("HTTP/1.1 {status} X\r\nContent-Length: 0\r\n\r\n");
+            stream.write_all(answer.as_bytes()).await.unwrap();
+            let _ = sender.send(serde_json::from_str(&body).unwrap());
+        }
+    });
+    (url, receiver)
+}
+
+#[tokio::test]
+async fn a_missing_display_is_reported_once_and_again_when_it_returns() {
+    let cms = Cms::new().await;
+    let (url, mut received) = webhook_receiver(200).await;
+    let now = signox_server::util::now_ms();
+    let minutes = |n: i64| now + n * 60_000;
+    let (id, token) = cms.pair("Entrance").await;
+    cms.pair("Never seen").await;
+
+    // Nothing is sent without an address.
+    cms.device(&token, "/api/device/manifest", &[])
+        .await
+        .expect(200);
+    assert_eq!(alerts::check(&cms.app, minutes(60)).await.unwrap(), 0);
+
+    let settings = json!({"timezone": "UTC", "default_playlist_id": null, "alert_webhook_url": url, "alert_after_minutes": 10});
+    cms.call("PUT", "/api/settings", settings).await.expect(200);
+    cms.call("POST", "/api/settings/alert-test", Value::Null)
+        .await
+        .expect(204);
+    assert_eq!(received.recv().await.unwrap()["event"], "test");
+
+    assert_eq!(alerts::check(&cms.app, minutes(9)).await.unwrap(), 0);
+    assert_eq!(
+        alerts::check(&cms.app, minutes(11) + 30_000).await.unwrap(),
+        1
+    );
+    let alert = received.recv().await.unwrap();
+    assert_eq!(alert["event"], "display_offline");
+    assert_eq!(alert["display"], json!({"id": id, "name": "Entrance"}));
+    assert_eq!(
+        alert["text"],
+        "Display “Entrance” has been offline for 11 minutes."
+    );
+    assert_eq!(alerts::check(&cms.app, minutes(500)).await.unwrap(), 0);
+
+    // Contact at the real time: the display is back.
+    cms.device(&token, "/api/device/manifest", &[])
+        .await
+        .expect(200);
+    assert_eq!(alerts::check(&cms.app, now + 1000).await.unwrap(), 1);
+    let alert = received.recv().await.unwrap();
+    assert_eq!(alert["event"], "display_online");
+    assert!(
+        alert["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("Display “Entrance” is back online.")
+    );
+    assert_eq!(alerts::check(&cms.app, now + 2000).await.unwrap(), 0);
+
+    // An unpaired display is not missing.
+    cms.call(
+        "DELETE",
+        &format!("/api/devices/{id}/credential"),
+        Value::Null,
+    )
+    .await
+    .expect(204);
+    assert_eq!(alerts::check(&cms.app, minutes(60)).await.unwrap(), 0);
+}
+
+#[tokio::test]
+async fn an_alert_that_fails_is_sent_again_and_bad_addresses_are_rejected() {
+    let cms = Cms::new().await;
+    let (failing, _received) = webhook_receiver(500).await;
+    let (working, mut received) = webhook_receiver(204).await;
+    let now = signox_server::util::now_ms();
+    let (_, token) = cms.pair("TV").await;
+    cms.device(&token, "/api/device/manifest", &[])
+        .await
+        .expect(200);
+    let save = |url: Value, minutes: i64| {
+        let settings = json!({"timezone": "UTC", "default_playlist_id": null, "alert_webhook_url": url, "alert_after_minutes": minutes});
+        cms.call("PUT", "/api/settings", settings)
+    };
+
+    cms.call("POST", "/api/settings/alert-test", Value::Null)
+        .await
+        .error(422, "invalid");
+    for bad in [
+        "hooks.example.com",
+        "ftp://example.com/x",
+        "https://user:pw@example.com/",
+    ] {
+        assert_eq!(
+            save(bad.into(), 5).await.error(422, "invalid")["field"],
+            "alert_webhook_url"
+        );
+    }
+    assert_eq!(
+        save(Value::Null, 1).await.error(422, "invalid")["field"],
+        "alert_after_minutes"
+    );
+
+    save(failing.into(), 5).await.expect(200);
+    let failed = cms
+        .call("POST", "/api/settings/alert-test", Value::Null)
+        .await
+        .error(502, "webhook_failed");
+    assert_eq!(failed["message"], "The webhook answered with status 500.");
+    assert_eq!(alerts::check(&cms.app, now + 600_000).await.unwrap(), 0);
+
+    save(working.into(), 5).await.expect(200);
+    assert_eq!(alerts::check(&cms.app, now + 600_000).await.unwrap(), 1);
+    assert_eq!(received.recv().await.unwrap()["event"], "display_offline");
+
+    // Old dashboards do not send the new fields; the defaults apply.
+    let saved = cms
+        .call(
+            "PUT",
+            "/api/settings",
+            json!({"timezone": "UTC", "default_playlist_id": null}),
+        )
+        .await
+        .expect(200)
+        .json();
+    assert_eq!(
+        (&saved["alert_webhook_url"], &saved["alert_after_minutes"]),
+        (&Value::Null, &json!(5))
+    );
 }

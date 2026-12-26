@@ -18,6 +18,7 @@ export function SettingsPage({ username }: { username: string }) {
         {({ settings, playlists, overview: o }) => (
           <div class="settings">
             <Defaults key={JSON.stringify(settings)} settings={settings} playlists={playlists} onSaved={loaded.reload} />
+            <Alerts key={`alerts ${JSON.stringify(settings)}`} settings={settings} onSaved={loaded.reload} />
             <Password />
             <section>
               <h2>Server</h2>
@@ -93,6 +94,53 @@ function Defaults({ settings, playlists, onSaved }: { settings: Settings; playli
         <Button kind="primary" type="submit" busy={form.busy}>
           Save settings
         </Button>
+      </form>
+    </section>
+  );
+}
+
+function Alerts({ settings, onSaved }: { settings: Settings; onSaved: () => Promise<void> }) {
+  const [url, setUrl] = useState(settings.alert_webhook_url ?? "");
+  const [minutes, setMinutes] = useState(settings.alert_after_minutes);
+  const [testing, setTesting] = useState(false);
+  const changed = url.trim() !== (settings.alert_webhook_url ?? "") || minutes !== settings.alert_after_minutes;
+  const form = useSubmit(async () => {
+    await api.saveSettings({ ...settings, alert_webhook_url: url.trim() || null, alert_after_minutes: minutes });
+    toast(url.trim() ? "Alerts saved. Send a test message to check the address." : "Alerts switched off");
+    await onSaved();
+  });
+  const test = async () => {
+    setTesting(true);
+    await api.testAlert().then(() => toast("Test message sent. Check where your webhook delivers."), toastError);
+    setTesting(false);
+  };
+  return (
+    <section>
+      <h2>Alerts</h2>
+      <form onSubmit={form.onSubmit}>
+        <Field
+          label="Webhook address"
+          hint="Signox posts a message here when a display goes offline and when it returns. Leave empty for no alerts."
+          error={form.errorFor("alert_webhook_url")}
+        >
+          {(p) => (
+            <input {...p} type="url" inputMode="url" autocomplete="off" spellcheck={false} maxLength={2000} value={url} onInput={(e) => setUrl(e.currentTarget.value)} />
+          )}
+        </Field>
+        <Field label="Minutes without contact before the alert" error={form.errorFor("alert_after_minutes")}>
+          {(p) => (
+            <input {...p} class="short" type="number" min="2" max="1440" required value={minutes} onInput={(e) => setMinutes(e.currentTarget.valueAsNumber || 0)} />
+          )}
+        </Field>
+        {form.formError()}
+        <div class="actions">
+          <Button kind="primary" type="submit" busy={form.busy} disabled={!changed}>
+            Save alerts
+          </Button>
+          <Button busy={testing} disabled={changed || !settings.alert_webhook_url} onClick={test}>
+            Send test message
+          </Button>
+        </div>
       </form>
     </section>
   );

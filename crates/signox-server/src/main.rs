@@ -9,6 +9,7 @@ use std::{
 use axum_server::{Handle, tls_rustls::RustlsConfig};
 use hyper_util::rt::TokioTimer;
 use signox_server::{
+    alerts,
     app::{App, Ctx, health_router, router},
     auth, backup,
     config::{self, Config},
@@ -162,6 +163,7 @@ async fn run(app: Ctx, setup_code: String) -> Result<(), String> {
 
     let handle = Handle::new();
     tokio::spawn(shutdown(app.clone(), handle.clone()));
+    tokio::spawn(alerts::run(app.clone()));
     let service = router(app.clone()).into_make_service_with_connect_info::<SocketAddr>();
     let scheme = if config.tls.is_some() {
         "https"
