@@ -68,6 +68,7 @@ fn config(dir: &Path) -> Config {
         trust_proxy: true,
         max_upload_bytes: 1024 * 1024,
         min_free_bytes: 0,
+        ffmpeg: None,
     }
 }
 
@@ -1627,4 +1628,120 @@ async fn an_uploaded_app_is_offered_to_the_players_and_survives_a_backup() {
             .get("app")
             .is_none()
     );
+}
+
+// ---- Conversion ----------------------------------------------------------------
+
+/// Stands in for ffmpeg: writes the given file where the result is expected,
+/// or fails like ffmpeg does. The real program is not part of the tests.
+#[cfg(unix)]
+fn stand_in(dir: &Path, script: &str) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let path = dir.join(format!("ffmpeg-{}", script.len()));
+    std::fs::write(
+        &path,
+        format!("#!/bin/sh\nfor last; do :; done\n{script}\n"),
+    )
+    .unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    path
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn videos_that_do_not_play_are_converted_when_ffmpeg_is_there() {
+    let avi = || b"RIFF\x10\0\0\0AVI LIST\0\0\0\0 a video that Android cannot play".to_vec();
+    let scripts = TempDir::new().unwrap();
+    let with = async |script: &str| {
+        let ffmpeg = stand_in(scripts.path(), script);
+        Cms::with(|config| config.ffmpeg = Some(ffmpeg)).await
+    };
+
+    // Without ffmpeg the file is refused as before.
+    let cms = Cms::new().await;
+    cms.upload("old.avi", avi())
+        .await
+        .error(422, "unsupported_media");
+    assert_eq!(
+        cms.get("/api/overview").await.json()["converts_videos"],
+        false
+    );
+
+    let good = format!(
+        "cp '{}/../../testdata/media/red-2s.mp4' \"$last\"",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let cms = with(&good).await;
+    assert_eq!(
+        cms.get("/api/overview").await.json()["converts_videos"],
+        true
+    );
+    let media = cms.upload("old.avi", avi()).await.expect(201).json();
+    assert_eq!(
+        (&media["converted"], &media["codec"], &media["name"]),
+        (&json!(true), &json!("avc1"), &json!("old.avi"))
+    );
+    assert_eq!(media["size"], fixture("red-2s.mp4").len());
+    // Stored and served is the result, under its own hash.
+    let token = cms.pair("TV").await.1;
+    let playlist = cms.playlist("P", &[media["id"].as_i64().unwrap()]).await;
+    cms.call(
+        "PUT",
+        "/api/settings",
+        json!({"timezone": "UTC", "default_playlist_id": playlist}),
+    )
+    .await
+    .expect(200);
+    let served = cms
+        .device(&token, &format!("/api/device/media/{}", media["id"]), &[])
+        .await
+        .expect(200);
+    assert_eq!(served.body, fixture("red-2s.mp4"));
+    // Playable files are left alone, and text never reaches ffmpeg.
+    assert_eq!(
+        cms.upload("poster.png", fixture("poster.png"))
+            .await
+            .expect(201)
+            .json()["converted"],
+        false
+    );
+    let playlist = b"#EXTM3U\n#EXTINF:1,\nfile:///etc/passwd\n".to_vec();
+    let message = cms
+        .upload("list.m3u8", playlist)
+        .await
+        .error(422, "unsupported_media")["message"]
+        .to_string();
+    assert!(!message.contains("Converting"), "{message}");
+    let left = || {
+        std::fs::read_dir(cms.dir.path().join("data/tmp"))
+            .unwrap()
+            .count()
+    };
+    assert_eq!(left(), 0);
+
+    // A failure of ffmpeg is passed on, without the name of the temporary file.
+    let cms = with("echo \"$4: Invalid data found when processing input\" >&2; exit 1").await;
+    let message = cms
+        .upload("old.avi", avi())
+        .await
+        .error(422, "unsupported_media")["message"]
+        .to_string();
+    assert!(
+        message.contains("Converting it did not work either")
+            && message.contains("Invalid data found"),
+        "{message}"
+    );
+    assert!(!message.contains("/tmp/"), "{message}");
+    // A result that is no video either is refused as well.
+    let cms = with("echo nothing > \"$last\"").await;
+    cms.upload("old.avi", avi())
+        .await
+        .error(422, "unsupported_media");
+    assert_eq!(
+        std::fs::read_dir(cms.dir.path().join("data/tmp"))
+            .unwrap()
+            .count(),
+        0
+    );
+    assert_eq!(cms.get("/api/media").await.json(), json!([]));
 }

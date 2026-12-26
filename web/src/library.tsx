@@ -4,7 +4,8 @@ import { bytes, duration, fileLabel } from "./format";
 import { Await, Button, Confirm, Dialog, Empty, Field, Icon, Thumb, toast, useLoad, useSubmit } from "./ui";
 import { addUploads, dismissUpload, type Upload, useUploads } from "./uploads";
 
-const ACCEPT = "video/mp4,video/quicktime,video/webm,image/jpeg,image/png,image/webp";
+// Other videos are converted by the server if it has ffmpeg, and refused with a reason if not.
+const ACCEPT = "video/*,image/jpeg,image/png,image/webp";
 const CODECS: Record<string, string> = {
   avc1: "H.264", avc3: "H.264", hvc1: "HEVC", hev1: "HEVC", dvh1: "Dolby Vision", dvhe: "Dolby Vision",
   vp08: "VP8", vp09: "VP9", av01: "AV1", mp4v: "MPEG-4",
@@ -38,7 +39,7 @@ export function UploadButton() {
   );
 }
 
-const STATES = { waiting: "Waiting", sending: "Uploading", checking: "Checking the file", done: "Uploaded", failed: "Failed" };
+const STATES = { waiting: "Waiting", sending: "Uploading", checking: "Checking, converting if needed", done: "Uploaded", failed: "Failed" };
 
 function UploadRow({ upload }: { upload: Upload }) {
   return (
@@ -49,7 +50,7 @@ function UploadRow({ upload }: { upload: Upload }) {
       ) : (
         <>
           <progress value={upload.progress} aria-label={`Upload of ${upload.name}`} />
-          <span>{STATES[upload.state]}</span>
+          <span>{upload.converted ? "Converted to H.264" : STATES[upload.state]}</span>
         </>
       )}
       <Button label={upload.state === "sending" ? "Cancel upload" : "Dismiss"} onClick={() => dismissUpload(upload.id)}>

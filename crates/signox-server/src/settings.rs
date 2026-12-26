@@ -149,11 +149,14 @@ pub struct Overview {
     storage_free_bytes: u64,
     storage_total_bytes: u64,
     max_upload_bytes: u64,
+    /// Whether unsupported videos are converted on upload.
+    converts_videos: bool,
 }
 
 pub async fn overview(State(app): State<Ctx>, _: Admin) -> ApiResult<Json<Overview>> {
     let (free, total) = app.free_bytes()?;
     let max_upload_bytes = app.config.max_upload_bytes;
+    let converts_videos = app.config.ffmpeg.is_some();
     app.db
         .call(move |c| {
             Ok(Json(c.query_row(
@@ -170,6 +173,7 @@ pub async fn overview(State(app): State<Ctx>, _: Admin) -> ApiResult<Json<Overvi
                         storage_free_bytes: free,
                         storage_total_bytes: total,
                         max_upload_bytes,
+                        converts_videos,
                     })
                 },
             )?))

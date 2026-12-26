@@ -6,6 +6,7 @@ pub mod app;
 pub mod auth;
 pub mod backup;
 pub mod config;
+mod convert;
 pub mod db;
 mod device_api;
 mod devices;

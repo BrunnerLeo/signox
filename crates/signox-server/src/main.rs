@@ -157,6 +157,12 @@ async fn run(app: Ctx, setup_code: String) -> Result<(), String> {
             "no administrator exists yet; open the dashboard and enter setup code {setup_code}"
         );
     }
+    match &config.ffmpeg {
+        Some(path) => {
+            tracing::info!(ffmpeg = %path.display(), "videos that do not play are converted")
+        }
+        None => tracing::info!("ffmpeg not found; videos that do not play are refused"),
+    }
     if !config.web_dir.join("index.html").is_file() {
         tracing::warn!(dir = %config.web_dir.display(), "dashboard files not found; only the API is available");
     }

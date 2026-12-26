@@ -7,6 +7,8 @@ export interface Upload {
   state: "waiting" | "sending" | "checking" | "done" | "failed";
   progress: number;
   error?: string;
+  /** The server stored the file as H.264 because the original does not play. */
+  converted?: boolean;
 }
 
 interface Job extends Upload {
@@ -74,7 +76,7 @@ async function run(): Promise<void> {
       if (thumbnail) {
         await fetch(thumbnailUrl(media.id), { method: "PUT", headers: requestHeaders, body: thumbnail }).catch(() => {});
       }
-      change(current, { state: "done", progress: 1 });
+      change(current, { state: "done", progress: 1, converted: media.converted });
       setTimeout(() => dismissUpload(current.id), 4000);
     } catch (e) {
       if (jobs.includes(current)) change(current, { state: "failed", error: (e as Error).message });
@@ -84,7 +86,7 @@ async function run(): Promise<void> {
 }
 
 // fetch() cannot report upload progress.
-function send(job: Job): Promise<Media> {
+function send(job: Job): Promise<Media & { converted?: boolean }> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("POST", `/api/media?name=${encodeURIComponent(job.name)}`);

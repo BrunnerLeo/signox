@@ -15,6 +15,8 @@ pub struct Config {
     pub trust_proxy: bool,
     pub max_upload_bytes: u64,
     pub min_free_bytes: u64,
+    /// Converts videos that the players cannot show, if present.
+    pub ffmpeg: Option<PathBuf>,
 }
 
 fn var(name: &str) -> Option<String> {
@@ -49,6 +51,11 @@ impl Config {
             trust_proxy: parsed("SIGNOX_TRUST_PROXY", false)?,
             max_upload_bytes: mib(parsed("SIGNOX_MAX_UPLOAD_MB", 4096)?),
             min_free_bytes: mib(parsed("SIGNOX_MIN_FREE_MB", 512)?),
+            ffmpeg: match var("SIGNOX_FFMPEG") {
+                None => crate::convert::find(),
+                Some(off) if off.trim() == "off" => None,
+                Some(path) => Some(path.trim().into()),
+            },
         })
     }
 }

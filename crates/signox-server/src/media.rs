@@ -18,6 +18,7 @@ use tower_http::services::ServeFile;
 use crate::{
     app::{App, Ctx},
     auth::Admin,
+    convert,
     db::is_unique_violation,
     error::{ApiError, ApiResult, Id, Input},
     probe::{Probe, probe},
@@ -176,29 +177,90 @@ pub async fn upload(
     Query(query): Query<UploadQuery>,
     headers: HeaderMap,
     body: Body,
-) -> ApiResult<(StatusCode, Json<Media>)> {
+) -> ApiResult<(StatusCode, Json<Uploaded>)> {
     let name = clean_label(&query.name, NAME_LEN)
         .ok_or_else(|| ApiError::invalid("name", "Enter a file name of up to 200 characters."))?;
-    let (temp, size, sha256) = receive(&app, &headers, body, app.config.max_upload_bytes).await?;
+    let (mut temp, mut size, mut sha256) =
+        receive(&app, &headers, body, app.config.max_upload_bytes).await?;
+    let unsupported = |message| {
+        ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "unsupported_media",
+            message,
+        )
+    };
 
     let path = temp.0.clone();
-    let info = tokio::task::spawn_blocking(move || probe(&path))
+    let mut probed = tokio::task::spawn_blocking(move || probe(&path))
         .await
-        .map_err(ApiError::internal)?
-        .map_err(|message| {
-            ApiError::new(
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "unsupported_media",
-                message,
-            )
-        })?;
+        .map_err(ApiError::internal)?;
+    let mut converted = false;
+    if let (Err(problem), Some(ffmpeg)) = (&probed, &app.config.ffmpeg) {
+        let path = temp.0.clone();
+        let binary = tokio::task::spawn_blocking(move || convert::is_binary(&path))
+            .await
+            .map_err(ApiError::internal)??;
+        if binary {
+            // The result is at most as large as the original in nearly all cases.
+            if app.free_bytes()?.0 < size.saturating_add(app.config.min_free_bytes) {
+                return Err(ApiError::new(
+                    StatusCode::INSUFFICIENT_STORAGE,
+                    "storage_full",
+                    "The server does not have enough free storage to convert this file.",
+                ));
+            }
+            let result = TempFile(app.config.data_dir.join("tmp").join(secret()));
+            convert::to_mp4(ffmpeg, &temp.0, &result.0)
+                .await
+                .map_err(|reason| {
+                    unsupported(format!(
+                        "{problem} Converting it did not work either: {reason}"
+                    ))
+                })?;
+            let path = result.0.clone();
+            let checked = tokio::task::spawn_blocking(move || {
+                let file = std::fs::File::open(&path)?;
+                file.sync_all()?;
+                let hash = hash_file(&path)?;
+                Ok::<_, std::io::Error>((file.metadata()?.len(), hash, probe(&path)))
+            })
+            .await
+            .map_err(ApiError::internal)??;
+            (size, sha256, probed) = checked;
+            temp = result;
+            converted = true;
+        }
+    }
+    let info = probed.map_err(unsupported)?;
 
     let target = app.media_path(&sha256);
     let media = app
         .db
         .call(move |conn| store(conn, &temp, &target, &name, size, &sha256, &info))
         .await?;
-    Ok((StatusCode::CREATED, Json(media)))
+    Ok((StatusCode::CREATED, Json(Uploaded { media, converted })))
+}
+
+#[derive(Serialize)]
+pub struct Uploaded {
+    #[serde(flatten)]
+    media: Media,
+    /// The file was not playable and is stored as H.264 instead.
+    converted: bool,
+}
+
+fn hash_file(path: &Path) -> std::io::Result<String> {
+    let mut file = std::fs::File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buffer = vec![0; 256 * 1024];
+    loop {
+        let n = std::io::Read::read(&mut file, &mut buffer)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buffer[..n]);
+    }
+    Ok(hex(&hasher.finalize()))
 }
 
 fn store(
