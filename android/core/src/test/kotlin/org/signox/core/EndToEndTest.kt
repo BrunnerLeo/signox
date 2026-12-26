@@ -105,6 +105,43 @@ class AcceptanceTest : EndToEnd() {
 
 class InterruptionTest : EndToEnd() {
     @Test
+    fun `a pairing confirmed during an outage survives a player restart`() {
+        val link = Network(cms.port).closing()
+        val first = player()
+        first.agent.connect(link.url, null)
+        first.agent.start()
+        await("code") { (first.agent.phase as? Phase.Pairing)?.code != null }
+        val code = (first.agent.phase as Phase.Pairing).code!!
+        link.connected = false
+        cms.pair(code)
+        first.close()
+        val restarted = player()
+        link.connected = true
+        restarted.agent.start()
+        await("resume pairing", 5) { restarted.agent.active != null }
+        assertEquals(Phase.Ready, restarted.agent.phase)
+    }
+
+    @Test
+    fun `a new playlist cannot activate with a damaged cached file of the right size`() {
+        val red = cms.upload(fixture("red-2s.mp4"))
+        val blue = cms.upload(fixture("blue-3s.mp4"))
+        val loop = cms.playlist("Loop", red)
+        cms.default(loop)
+        val first = player()
+        first.pairWith(cms)
+        val original = first.agent.active!!.media.getValue(red)
+        val file = first.store.file(original)
+        first.close()
+        file.writeBytes(ByteArray(original.size.toInt()))
+        cms.change(loop, "Loop", blue, red)
+        val second = player()
+        second.agent.start()
+        await("the changed playlist") { second.playing().size == 2 }
+        assertArrayEquals(fixture("red-2s.mp4").readBytes(), file.readBytes())
+    }
+
+    @Test
     fun `old content plays until the new download is complete and verified`() {
         val network = Network(cms.port).closing()
         val red = cms.upload(fixture("red-2s.mp4"))
@@ -217,10 +254,13 @@ class LimitsTest : EndToEnd() {
         val id = player.pairWith(cms)
         await("content") { player.playing().isNotEmpty() }
         val old = player.state.connection!!.token
+        player.agent.inUse = player.agent.active!!.media.values
+        val leftover = File(playerDir, "update/old.part").also { it.writeText("interrupted") }
         cms.call("DELETE", "/api/devices/$id/credential")
         await("a new code") { (player.agent.phase as? Phase.Pairing)?.code != null }
         assertNull(player.agent.active)
         assertEquals(0L, player.store.usedBytes())
+        assertFalse(leftover.exists())
         cms.pair((player.agent.phase as Phase.Pairing).code!!)
         await("content again") { player.playing().isNotEmpty() }
         assertNotEquals(old, player.state.connection!!.token)

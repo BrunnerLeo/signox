@@ -53,6 +53,8 @@ class CmsClient(val baseUrl: String, private val pin: String? = null) {
         try {
             if (responseCode !in ok) throw failure()
             return use(this)
+        } catch (e: JSONException) {
+            throw IOException("The server sent an incomplete answer", e)
         } finally {
             disconnectIfBroken()
         }
@@ -102,7 +104,8 @@ class CmsClient(val baseUrl: String, private val pin: String? = null) {
             when (c.json().optString("status")) {
                 "paired" -> PairingState.PAIRED
                 "pending" -> PairingState.PENDING
-                else -> PairingState.EXPIRED
+                "expired" -> PairingState.EXPIRED
+                else -> throw IOException("The server sent an unknown pairing status")
             }
         }
 
@@ -178,13 +181,14 @@ class CmsClient(val baseUrl: String, private val pin: String? = null) {
             val scheme = uri.scheme?.lowercase()
             if (scheme != "http" && scheme != "https") return null
             val host = uri.host ?: return null
+            if (uri.port != -1 && uri.port !in 1..65535) return null
             if (uri.userInfo != null || uri.query != null || uri.fragment != null) return null
             val port = when {
                 uri.port != -1 -> ":${uri.port}"
                 hasScheme -> ""
                 else -> ":8080"
             }
-            return "$scheme://${host.lowercase()}$port${uri.path.orEmpty()}"
+            return "$scheme://${host.lowercase()}$port${uri.rawPath.orEmpty()}"
         }
     }
 }

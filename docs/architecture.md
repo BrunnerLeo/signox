@@ -56,8 +56,10 @@ nothing about groups, so installed players need no update for them.
 **The player's secret becomes its credential.** The CMS creates a random
 secret and a short code for a pairing request. Only the player knows the
 secret; the administrator enters the code. On acceptance the hash of the secret
-moves to the display. Lost answers and repeated polls are harmless, and no
-credential is transferred later.
+moves to the display. The player saves the pending credential in app-private
+storage before showing a code. After a restart it asks about that same code
+and recovers an approval even if the original response never arrived. On
+revocation it clears the manifests, cached media, APK and unsent events.
 
 **Long polling with ETags.** The player asks for its manifest with the revision
 it has. The CMS answers when something changes, or after 50 seconds with 304.
@@ -94,7 +96,10 @@ content. Files are downloaded one after the other into `<sha256>.part`, resumed
 with range requests, hashed while they arrive, flushed and then renamed. Only
 when every file is present does pending replace active, through an atomic
 rename. Until then the old content plays, also across restarts. Unused files are
-deleted afterwards, except those still open in the player.
+deleted afterwards, except those still open in the player. Before a replacement
+goes live, reused files are hashed again if their modification time changed or
+the player process has restarted. A short in-memory record of verified files
+avoids reading the entire library on each retry.
 
 This is deliberately all-or-nothing. If one new file cannot be stored, the
 display stays with its old content and reports why.

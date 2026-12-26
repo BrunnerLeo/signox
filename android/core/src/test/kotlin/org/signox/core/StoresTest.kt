@@ -120,6 +120,8 @@ class StoresTest {
         assertEquals("r1", again.active?.revision)
         File(folder, "active.json").writeText("{\"revision\": \"r1\", \"con")
         assertNull(again.active)
+        File(folder, "connection.json").writeText("""{"server":"http://cms:90000","token":"stale"}""")
+        assertNull(again.connection)
         again.position = null
         assertNull(again.position)
     }
@@ -132,6 +134,9 @@ class StoresTest {
         assertThrows(JSONException::class.java) {
             Manifest.parse("r", MANIFEST.replace("a".repeat(64), "../../../connection.json"))
         }
+        assertThrows(JSONException::class.java) {
+            Manifest.parse("r", MANIFEST.replace("\"size\": 5", "\"size\": -1"))
+        }
     }
 
     @Test
@@ -142,6 +147,8 @@ class StoresTest {
             "https://CMS.example.com" to "https://cms.example.com",
             "http://host/signox/" to "http://host/signox",
             "[fe80::1]" to "http://[fe80::1]:8080",
+            "cms:65536" to null, "cms:0" to null, "https://cms:99999" to null,
+            "https://cms/path%20here" to "https://cms/path%20here",
             "ftp://host" to null, "two words" to null, "" to null, "http://" to null,
             "http://user:pw@host" to null, "javascript:alert(1)" to null,
         )
