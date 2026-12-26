@@ -9,6 +9,7 @@ const ACCEPT = "video/*,image/jpeg,image/png,image/webp";
 const CODECS: Record<string, string> = {
   avc1: "H.264", avc3: "H.264", hvc1: "HEVC", hev1: "HEVC", dvh1: "Dolby Vision", dvhe: "Dolby Vision",
   vp08: "VP8", vp09: "VP9", av01: "AV1", mp4v: "MPEG-4",
+  V_VP8: "WebM (VP8)", V_VP9: "WebM (VP9)", V_AV1: "WebM (AV1)",
 };
 
 export function describe(m: Media): string {

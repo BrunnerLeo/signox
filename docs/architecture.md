@@ -38,12 +38,14 @@ recorded. A trigger bounds the history at 500 entries.
 proves the content, cannot contain a path, and makes duplicates visible. The
 content behind a media id never changes, so caches never go stale.
 
-**Files are checked by Signox itself.** `probe.rs` reads the structure of MP4,
-WebM, JPEG, PNG and WebP. It finds truncated files and codecs that Android does
-not decode, without the size and attack surface of FFmpeg. Thumbnails come from
-the browser that uploads. Conversion is an option on top: if ffmpeg is
-installed, `convert.rs` runs it for files that the check refused, and the
-result passes the same check. The default image stays without it.
+**Files are checked by Signox itself.** The CMS limits how many MP4 boxes,
+PNG chunks and WebM elements it scans. It checks declared lengths, the video
+track codec and the presence of media data. The WebM reader follows the
+[Matroska element definitions](https://www.matroska.org/technical/elements.html)
+and accepts VP8, VP9 and AV1. These checks catch common truncations. They
+cannot guarantee that a specific device will decode every frame. The browser
+supplies thumbnails. With optional FFmpeg, `convert.rs` can convert other
+formats and the result must pass the same checks.
 
 **Alerts leave through one webhook.** A small HTTP client posts JSON to an
 address of the administrator. E-mail would need SMTP, credentials and a

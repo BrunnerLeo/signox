@@ -60,5 +60,9 @@ of Android Studio works) and `ANDROID_HOME`.
 
 ## Test data
 
-`testdata/make-media.swift` creates the small videos and images on macOS. The
-files are committed, so other systems do not need it.
+`testdata/make-media.swift` creates the MP4 videos and images on macOS. The
+fixtures are committed. To recreate the WebM sample, run this from `testdata/media`.
+
+```sh
+ffmpeg -i red-2s.mp4 -an -map_metadata -1 -threads 1 -c:v libvpx -speed 4 -b:v 100k red-2s.webm
+```

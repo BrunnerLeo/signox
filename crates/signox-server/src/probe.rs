@@ -3,10 +3,13 @@
 //! decode.
 
 use std::{
+    cell::Cell,
     fs::File,
     io::{self, BufReader, Read, Seek, SeekFrom},
     path::Path,
 };
+
+mod webm;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Probe {
@@ -69,7 +72,7 @@ pub fn probe(path: &Path) -> Checked<Probe> {
         return mp4(&mut file, len).map_err(broken)?;
     }
     if head.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) {
-        return matroska(&mut file).map_err(broken)?;
+        return webm::probe(&mut file, len).map_err(broken)?;
     }
     let mime = if head.starts_with(b"\x89PNG\r\n\x1a\n") {
         "image/png"
@@ -119,7 +122,7 @@ fn image_is_complete(
         }
         "image/png" => {
             let mut at = 8;
-            loop {
+            for _ in 0..65_536 {
                 if at + 12 > len {
                     return Ok(false);
                 }
@@ -128,9 +131,10 @@ fn image_is_complete(
                 file.read_exact(&mut chunk)?;
                 at += 12 + u64::from(u32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]));
                 if &chunk[4..] == b"IEND" {
-                    return Ok(at <= len);
+                    return Ok(at <= len && chunk[..4] == [0; 4]);
                 }
             }
+            Ok(false)
         }
         _ => {
             // Some cameras append data after the end-of-image marker.
@@ -143,37 +147,20 @@ fn image_is_complete(
     }
 }
 
-fn matroska(file: &mut (impl Read + Seek)) -> io::Result<Checked<Probe>> {
-    let mut head = Vec::new();
-    file.seek(SeekFrom::Start(0))?;
-    file.take(4096).read_to_end(&mut head)?;
-    if !head.windows(4).any(|w| w == b"webm") {
-        return Ok(Err(Refusal::other_format(
-            "Only WebM is supported, not other Matroska files.",
-        )));
-    }
-    Ok(Ok(Probe {
-        kind: "video",
-        mime: "video/webm",
-        width: None,
-        height: None,
-        duration_ms: None,
-        codec: None,
-    }))
-}
-
 /// Calls `visit(type, body_start, body_end)` for each box in the range and
 /// returns false if a box reaches beyond it.
 fn boxes<F: Read + Seek>(
     file: &mut F,
     mut at: u64,
     end: u64,
+    budget: &Cell<u32>,
     mut visit: impl FnMut(&mut F, [u8; 4], u64, u64) -> io::Result<()>,
 ) -> io::Result<bool> {
     while at < end {
-        if end - at < 8 {
+        if end - at < 8 || budget.get() == 0 {
             return Ok(false);
         }
+        budget.set(budget.get() - 1);
         file.seek(SeekFrom::Start(at))?;
         let mut header = [0; 8];
         file.read_exact(&mut header)?;
@@ -218,23 +205,33 @@ const VIDEO_CODECS: [&[u8; 4]; 10] = [
 
 fn mp4(file: &mut (impl Read + Seek), len: u64) -> io::Result<Checked<Probe>> {
     let mut duration_ms = None;
-    let mut tracks: Vec<Track> = Vec::new();
+    let mut video = None;
+    let budget = Cell::new(100_000);
     let mut has_data = false;
     let mut has_index = false;
     let mut nested_ok = true;
 
-    let complete = boxes(file, 0, len, |file, kind, start, end| {
+    let complete = boxes(file, 0, len, &budget, |file, kind, start, end| {
         match &kind {
-            b"mdat" => has_data = true,
+            b"mdat" => has_data |= end > start,
             b"moov" => {
                 has_index = true;
-                nested_ok &= boxes(file, start, end, |file, kind, start, end| {
+                nested_ok &= boxes(file, start, end, &budget, |file, kind, start, end| {
                     match &kind {
-                        b"mvhd" => duration_ms = movie_duration(file)?,
+                        b"mvhd" => duration_ms = movie_duration(&mut file.take(end - start))?,
                         b"trak" => {
                             let mut track = Track::default();
-                            nested_ok &= read_track(file, start, end, &mut track)?;
-                            tracks.push(track);
+                            nested_ok &= read_track(
+                                file,
+                                start,
+                                end,
+                                &mut track,
+                                &budget,
+                                &[b"mdia", b"minf", b"stbl"],
+                            )?;
+                            if track.is_video && video.is_none() {
+                                video = Some(track);
+                            }
                         }
                         _ => {}
                     }
@@ -249,7 +246,7 @@ fn mp4(file: &mut (impl Read + Seek), len: u64) -> io::Result<Checked<Probe>> {
     if !complete || !nested_ok || !has_data || !has_index {
         return Ok(Err(TRUNCATED.into()));
     }
-    let Some(video) = tracks.iter().find(|t| t.is_video) else {
+    let Some(video) = video else {
         return Ok(Err("The file has no video track.".into()));
     };
     let codec = video.codec.unwrap_or_default();
@@ -293,8 +290,10 @@ fn read_track<F: Read + Seek>(
     start: u64,
     end: u64,
     track: &mut Track,
+    budget: &Cell<u32>,
+    remaining: &[&[u8; 4]],
 ) -> io::Result<bool> {
-    boxes(file, start, end, |file, kind, start, end| {
+    boxes(file, start, end, budget, |file, kind, start, end| {
         match &kind {
             b"tkhd" if end - start >= 84 => {
                 // Width and height are the last two 16.16 fixed-point fields.
@@ -302,18 +301,22 @@ fn read_track<F: Read + Seek>(
                 track.width = u32::from_be_bytes(read_array(file)?) >> 16;
                 track.height = u32::from_be_bytes(read_array(file)?) >> 16;
             }
-            b"hdlr" => {
+            b"hdlr" if end - start >= 12 => {
                 read_array::<8>(file)?;
                 // QuickTime files repeat this box inside minf with other values.
                 track.is_video |= &read_array::<4>(file)? == b"vide";
             }
-            b"stsd" => {
+            b"stsd" if remaining.is_empty() && end - start >= 16 => {
                 read_array::<12>(file)?;
                 track.codec = Some(read_array(file)?);
             }
-            // Containers on the path moov/trak/mdia/minf/stbl/stsd.
+            b"hdlr" | b"stsd" => return Err(io::ErrorKind::UnexpectedEof.into()),
+            // Only descend the three real levels of a track. A file cannot
+            // request arbitrary recursion by nesting repeated containers.
             b"mdia" | b"minf" | b"stbl" => {
-                if !read_track(file, start, end, track)? {
+                if remaining.first() != Some(&&kind)
+                    || !read_track(file, start, end, track, budget, &remaining[1..])?
+                {
                     return Err(io::ErrorKind::UnexpectedEof.into());
                 }
             }
@@ -353,8 +356,34 @@ mod tests {
     }
 
     #[test]
+    fn limits_png_chunk_work_and_requires_real_mp4_track_nesting() {
+        let mut png = fixture("poster.png");
+        let end = png.len() - 12;
+        png.splice(end..end, b"\0\0\0\0tEXt\0\0\0\0".repeat(65_536));
+        assert!(check(&png).is_err());
+        // A second media container cannot take the place of the sample table.
+        let mut mp4 = fixture("red-2s.mp4");
+        let at = mp4.windows(4).position(|w| w == b"stbl").unwrap();
+        mp4[at..at + 4].copy_from_slice(b"mdia");
+        assert!(check(&mp4).is_err());
+    }
+
+    #[test]
+    fn webm_needs_a_bounded_segment_and_a_supported_video_track() {
+        let mut webm = fixture("red-2s.webm");
+        assert_eq!(check(&webm).unwrap().codec.as_deref(), Some("V_VP8"));
+        for end in [48, 512, webm.len() / 2, webm.len() - 1] {
+            assert!(!check(&webm[..end]).unwrap_err().other_format);
+        }
+        let at = webm.windows(5).position(|w| w == b"V_VP8").unwrap();
+        webm[at..at + 5].copy_from_slice(b"V_BAD");
+        assert!(check(&webm).unwrap_err().other_format);
+        assert!(check(b"\x1a\x45\xdf\xa3webm only a label").is_err());
+    }
+
+    #[test]
     fn rejects_truncated_files_at_every_length() {
-        for name in ["red-2s.mp4", "poster.png"] {
+        for name in ["red-2s.mp4", "red-2s.webm", "poster.png"] {
             let data = fixture(name);
             for cut in (1..data.len()).step_by(97) {
                 assert!(check(&data[..cut]).is_err(), "{name} cut to {cut} bytes");
@@ -397,7 +426,7 @@ mod tests {
     #[test]
     fn survives_corrupted_headers() {
         // Flipping any byte may be accepted or rejected but must not panic.
-        for name in ["red-2s.mp4", "poster.png", "poster.jpg"] {
+        for name in ["red-2s.mp4", "red-2s.webm", "poster.png", "poster.jpg"] {
             let data = fixture(name);
             for at in (0..data.len()).step_by(13) {
                 let mut copy = data.clone();

@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { filterMedia, type LibraryFilter } from "./library";
+import { describe, filterMedia, type LibraryFilter } from "./library";
 import type { Media } from "./api";
 
 const files = [
@@ -10,6 +10,12 @@ const files = [
 
 const find = (options: Partial<LibraryFilter>) =>
   filterMedia(files, { query: "", kind: "", unused: false, sort: "recent", ...options }).map((m) => m.id);
+
+test("the library labels both new and older WebM uploads", () => {
+  for (const codec of ["V_VP8", "V_VP9", "V_AV1", null]) {
+    expect(describe({ ...files[0]!, duration_ms: null, codec })).toContain("WebM");
+  }
+});
 
 test("search includes playlists and respects both media and usage filters", () => {
   expect(find({ query: "  HALL\t" })).toEqual([2]);
