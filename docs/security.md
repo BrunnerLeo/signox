@@ -19,7 +19,7 @@
 | Container | Empty base image, user 10001, read-only file system, no capabilities, memory limit |
 | Secrets | From the environment or a file, never in the repository; backups contain no sessions |
 | Menu of the player | Optional PIN from the CMS, five attempts per minute |
-| App updates | The player verifies the SHA-256 from its manifest, package name and version; Android verifies the signature against the installed app |
+| App updates | The CMS checks the ZIP directory and local headers for a manifest and executable code without extracting files. The player verifies the SHA-256, package name and version. Android checks the signature against the installed app. |
 | Webhook | Address must be HTTP or HTTPS without credentials; no redirects; certificates are verified; only the administrator sets it |
 | Conversion | ffmpeg gets only files that start like a known video container (AVI, MOV, Matroska, ASF, FLV, Ogg, MPEG), is told to read them as that container and nothing else, and may use only the `file` protocol, so playlists cannot make it read other files; files refused as damaged, incomplete or too large are not converted; one at a time, with a time limit |
 | Code | `unsafe` is forbidden in all crates of this project |

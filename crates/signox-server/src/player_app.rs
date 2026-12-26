@@ -73,33 +73,66 @@ pub async fn show(State(app): State<Ctx>, _: Admin) -> ApiResult<Json<Option<Ove
     app.db.call(|c| Ok(Json(overview(c)?))).await
 }
 
-/// An APK is a ZIP archive with at least these two entries. Their names stand
-/// uncompressed in the directory at the end of the file.
+/// Check the ZIP structure with bounded memory. Never unpack uploads, trust
+/// paths from the archive or expand compressed data on the server. Android
+/// remains the authority for package identity, signing key and version.
 fn looks_like_apk(path: &Path) -> std::io::Result<bool> {
-    const NAMES: [&[u8]; 2] = [b"AndroidManifest.xml", b"classes.dex"];
     let mut file = std::fs::File::open(path)?;
-    let mut found = [false; 2];
-    let mut buffer = vec![0; 256 * 1024];
-    // The end of each block is read again, in case a name crosses the border.
-    let overlap = 32;
-    let mut kept = 0;
-    let mut first = true;
-    loop {
-        let n = file.read(&mut buffer[kept..])?;
-        if n == 0 {
-            return Ok(found == [true; 2]);
-        }
-        let filled = kept + n;
-        if first && !buffer[..filled].starts_with(b"PK\x03\x04") {
+    let len = file.metadata()?.len();
+    let mut magic = [0; 4];
+    if len < 4 {
+        return Ok(false);
+    }
+    file.read_exact(&mut magic)?;
+    if magic != *b"PK\x03\x04" {
+        return Ok(false);
+    }
+    Ok(check_directory(file, len).unwrap_or(false))
+}
+
+fn check_directory(file: std::fs::File, len: u64) -> Result<bool, rawzip::Error> {
+    use rawzip::{CompressionMethod, RECOMMENDED_BUFFER_SIZE, ZipArchive};
+    let mut buffer = vec![0; RECOMMENDED_BUFFER_SIZE];
+    let mut header = vec![0; RECOMMENDED_BUFFER_SIZE];
+    let zip = ZipArchive::from_file(file, &mut buffer)?;
+    if zip.end_offset() != len || !(2..=65535).contains(&zip.entries_hint()) {
+        return Ok(false);
+    }
+    let mut entries = zip.entries(&mut buffer);
+    let mut count = 0;
+    let mut manifest = false;
+    let mut dex = false;
+    while let Some(entry) = entries.next_entry()? {
+        count += 1;
+        if count > zip.entries_hint() {
             return Ok(false);
         }
-        first = false;
-        for (name, found) in NAMES.iter().zip(&mut found) {
-            *found |= buffer[..filled].windows(name.len()).any(|w| w == *name);
+        let name = entry.file_path().as_bytes();
+        let found = match name {
+            b"AndroidManifest.xml" => &mut manifest,
+            b"classes.dex" => &mut dex,
+            _ => continue,
+        };
+        let data = zip.get_entry(entry.wayfinder())?;
+        let local = data.local_header(&mut header)?;
+        if *found
+            || entry.flags().is_encrypted()
+            || local.flags().is_encrypted()
+            || !matches!(
+                entry.compression_method(),
+                CompressionMethod::DEFLATE | CompressionMethod::STORE
+            )
+            || local.compression_method() != entry.compression_method()
+            || local.file_path().as_bytes() != name
+            || entry.compressed_size_hint() == 0
+            || entry.uncompressed_size_hint() == 0
+            || data.compressed_data_range().1 > zip.directory_offset()
+        {
+            return Ok(false);
         }
-        kept = filled.min(overlap);
-        buffer.copy_within(filled - kept..filled, 0);
+        *found = true;
     }
+    Ok(manifest && dex && count == zip.entries_hint())
 }
 
 #[derive(Deserialize)]
@@ -198,7 +231,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn recognises_the_structure_of_an_apk() {
+    fn two_entry_names_inside_a_file_are_not_an_apk() {
         let dir = std::env::temp_dir().join(format!("signox-apk-{}", crate::util::secret()));
         std::fs::create_dir(&dir).unwrap();
         let check = |data: Vec<u8>| {
@@ -207,12 +240,11 @@ mod tests {
             looks_like_apk(&path).unwrap()
         };
         let mut apk = b"PK\x03\x04".to_vec();
-        // The names lie across the border between two blocks.
         apk.resize(256 * 1024 - 5, 0);
         apk.extend_from_slice(b"classes.dex");
         apk.resize(2 * 256 * 1024 - 50, 0);
         apk.extend_from_slice(b"AndroidManifest.xml");
-        assert!(check(apk.clone()));
+        assert!(!check(apk.clone()));
         assert!(!check(apk[1..].to_vec()));
         assert!(!check(b"PK\x03\x04 AndroidManifest.xml".to_vec()));
         assert!(!check(Vec::new()));

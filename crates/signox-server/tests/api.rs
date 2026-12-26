@@ -1552,9 +1552,47 @@ async fn a_schedule_for_a_group_reaches_exactly_its_displays() {
 
 // ---- App for the players -------------------------------------------------------
 
-/// Has the two entries that every APK has; enough for the check on upload.
+/// A real ZIP, with a different payload per build. Only Android can verify
+/// that a particular APK is an installable upgrade for the paired player.
 fn apk(tag: &str) -> Vec<u8> {
-    format!("PK\x03\x04 AndroidManifest.xml classes.dex {tag}").into_bytes()
+    use std::io::Write;
+    let mut out = Vec::new();
+    let mut zip = rawzip::ZipArchiveWriter::new(&mut out);
+    for path in ["AndroidManifest.xml", "classes.dex"] {
+        let (mut file, config) = zip.new_file(path).start().unwrap();
+        let mut writer = config.wrap(&mut file);
+        writer.write_all(tag.as_bytes()).unwrap();
+        let (_, desc) = writer.finish().unwrap();
+        file.finish(desc).unwrap();
+    }
+    zip.finish().unwrap();
+    out
+}
+
+#[tokio::test]
+async fn invalid_apks_cannot_replace_the_last_offer() {
+    let cms = Cms::new().await;
+    let put = async |data: Vec<u8>| {
+        let request = cms
+            .request("PUT", "/api/player-app?name=test.apk")
+            .body(data.into())
+            .unwrap();
+        send(&cms.router, request).await
+    };
+    let first = put(apk("original")).await.expect(200).json();
+    let mut truncated = apk("truncated");
+    truncated.truncate(truncated.len() - 10);
+    let mut mismatched = apk("different local and directory names");
+    mismatched[30] = b'Z';
+    for bytes in [
+        b"PK\x03\x04 AndroidManifest.xml classes.dex".to_vec(),
+        truncated,
+        mismatched,
+        apk(""),
+    ] {
+        put(bytes).await.error(422, "unsupported_media");
+    }
+    assert_eq!(cms.get("/api/player-app").await.json(), first);
 }
 
 #[tokio::test]

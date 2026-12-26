@@ -1,10 +1,13 @@
 package org.signox.core
 
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -37,6 +40,20 @@ abstract class EndToEnd {
 
     protected val playerDir: File by lazy { temp.newFolder("player") }
     protected fun player(free: () -> Long = { Long.MAX_VALUE }) = HeadlessPlayer(playerDir, free).closing()
+
+    /** A ZIP with deterministic bytes. The cut-connection test needs a
+     * payload that remains large after DEFLATE. */
+    protected fun appZip(build: Int, bytes: Int = 100): ByteArray {
+        val output = ByteArrayOutputStream()
+        ZipOutputStream(output).use { zip ->
+            for (name in listOf("AndroidManifest.xml", "classes.dex")) {
+                zip.putNextEntry(ZipEntry(name).apply { time = 1700000000000L })
+                zip.write(kotlin.random.Random(build).nextBytes(if (name == "classes.dex") bytes else 40))
+                zip.closeEntry()
+            }
+        }
+        return output.toByteArray()
+    }
 
     /** Random content behind a valid MP4 header, for larger downloads. */
     protected fun bigVideo(name: String, bytes: Int): File {
@@ -272,7 +289,7 @@ class LimitsTest : EndToEnd() {
         val player = player()
         val id = player.pairWith(cms, network.url)
         val app = { JSONObject(cms.call("GET", "/api/player-app")) }
-        val apk = "PK\u0003\u0004 AndroidManifest.xml classes.dex ".toByteArray() + ByteArray(400_000) { (it % 251).toByte() }
+        val apk = appZip(1, 400_000)
 
         // The connection breaks in the middle; the download continues.
         network.cutAfter = 150_000
@@ -294,7 +311,7 @@ class LimitsTest : EndToEnd() {
             attempts++
             throw java.io.IOException("it is older than the installed version")
         }
-        cms.offerApp(apk + 1)
+        cms.offerApp(appZip(2))
         await("the reason reaches the CMS") { "it is older than the installed version" in cms.call("GET", "/api/devices/$id/events") }
         cms.default(cms.playlist("Loop", cms.upload(fixture("red-2s.mp4"))))
         await("content still arrives") { player.playing() == listOf("red-2s.mp4") }
@@ -312,7 +329,7 @@ class LimitsTest : EndToEnd() {
         // Both arrive in one answer of the CMS.
         network.connected = false
         cms.default(cms.playlist("Loop", cms.upload(fixture("red-2s.mp4"))))
-        cms.offerApp("PK\u0003\u0004 AndroidManifest.xml classes.dex first".toByteArray())
+        cms.offerApp(appZip(1))
         network.connected = true
         await("the app is handed over") { playingAtInstall.isNotEmpty() }
         assertEquals(listOf(listOf("red-2s.mp4")), playingAtInstall)
@@ -327,7 +344,7 @@ class LimitsTest : EndToEnd() {
             attempts++
             throw SecurityException("installations are not allowed on this device")
         }
-        val apk = "PK\u0003\u0004 AndroidManifest.xml classes.dex ".toByteArray()
+        val apk = appZip(1)
         cms.offerApp(apk)
         await("the reason reaches the CMS") { "installations are not allowed" in cms.call("GET", "/api/devices/$id/events") }
         val red = cms.upload(fixture("red-2s.mp4"))
@@ -345,12 +362,12 @@ class LimitsTest : EndToEnd() {
         await("the restarted player synchronises") { restarted.playing().size == 2 }
         assertEquals(1, attempts)
         // Another build, or the same one offered anew, gets its own attempt.
-        cms.offerApp(apk + 1)
+        cms.offerApp(appZip(2))
         await("the other build is handed over") { attempts == 2 }
         cms.call("DELETE", "/api/player-app")
         cms.change(loop, "Loop", red)
         await("the offer is gone") { restarted.playing().size == 1 }
-        cms.offerApp(apk + 1)
+        cms.offerApp(appZip(2))
         await("the build that is offered again is handed over") { attempts == 3 }
     }
 
