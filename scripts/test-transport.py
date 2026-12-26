@@ -27,7 +27,7 @@ def exercise(tls):
     try:
         port = free_port(host)
     except OSError:
-        if tls:
+        if tls or os.environ.get("SIGNOX_REQUIRE_IPV6") == "1":
             raise
         print("IPv6 loopback unavailable, skipped IPv6")
         return

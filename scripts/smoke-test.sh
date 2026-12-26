@@ -26,15 +26,21 @@ fail() { echo "FAILED: $1"; [ -f "$work/log" ] && tail -20 "$work/log"; exit 1; 
 compose() {
     if [ "$mode" = docker-ffmpeg ]; then set -- -f compose.secret.yaml "$@"; fi
     SIGNOX_ADMIN_PASSWORD=$env_password SIGNOX_ADMIN_PASSWORD_FILE="$work/admin-password" \
-    SIGNOX_BIND=127.0.0.1 SIGNOX_PORT=$port SIGNOX_BACKUP_DIR=archives \
+    SIGNOX_BIND=127.0.0.1 SIGNOX_PORT=$port SIGNOX_BACKUP_DIR=${SIGNOX_SMOKE_BIND:-archives} \
     SIGNOX_ADMIN_USERNAME=admin SIGNOX_SECURE_COOKIES=false SIGNOX_MEMORY=$memory \
     docker compose --env-file "$work/empty.env" -p "$project" -f compose.yaml -f "$work/test.yaml" "$@"; }
 binary() { SIGNOX_LISTEN=127.0.0.1:$port SIGNOX_DATA_DIR=$data SIGNOX_WEB_DIR=$root/web/dist \
-    SIGNOX_ADMIN_PASSWORD=$password exec "$root/target/release/signox-server" "$@"; }
+    SIGNOX_ADMIN_PASSWORD=$password exec "${SIGNOX_SERVER_BINARY:-$root/target/release/signox-server}" "$@"; }
 
 if [ "$mode" != native ]; then
-    # Keep both the database and backups in disposable volumes. A host bind
-    # mount leaves files owned by container UID 10001 after the test.
+    # Default to disposable volumes. For a bind test pass a new empty
+    # directory that container UID 10001 can write to on the Docker host.
+    if [ -n "${SIGNOX_SMOKE_BIND:-}" ]; then
+        case "$SIGNOX_SMOKE_BIND" in /*) ;; *) echo "Use an absolute test directory" >&2; exit 1 ;; esac
+        [ "$mode" = docker ] && [ -d "$SIGNOX_SMOKE_BIND" ] && [ -z "$(ls -A "$SIGNOX_SMOKE_BIND")" ] || {
+            echo "SIGNOX_SMOKE_BIND requires docker mode and an empty directory." >&2; exit 1;
+        }
+    fi
     project=signox-smoke-$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')
     memory=256m
     target=minimal
@@ -144,6 +150,16 @@ latest="$backups/signox-20260101-000002"
 live backup "$old" --keep 1 && live backup "$latest" --keep 1 || fail rotation
 if live verify-backup "$old" 2>/dev/null; then fail "old backup is still present"; fi
 live verify-backup "$latest" || fail "new backup missing"; ok
+if [ "$mode" = docker ] && [ -n "${SIGNOX_SMOKE_BIND:-}" ]; then
+    step "backup script and host bind mount"
+    COMPOSE_PROJECT_NAME=$project COMPOSE_FILE="$root/compose.yaml:$work/test.yaml" COMPOSE_DISABLE_ENV_FILE=1 \
+        SIGNOX_BACKUP_DIR=$SIGNOX_SMOKE_BIND SIGNOX_ADMIN_PASSWORD=$env_password SIGNOX_PORT=$port \
+        scripts/backup.sh 1 >"$work/log" 2>&1 || fail "backup script"
+    set -- "$SIGNOX_SMOKE_BIND"/signox-*
+    [ "$#" = 1 ] && [ -d "$1" ] && [ "${1##*/}" != "${latest##*/}" ] || fail "rotation on host"
+    live verify-backup "$backups/${1##*/}" || fail "verify host snapshot"
+    ok
+fi
 step "verify backup before restore"
 live verify-backup "$backups/one" || fail verify
 ok

@@ -3,19 +3,23 @@
 # are independent and run at the same time.
 set -eu
 cd "$(dirname "$0")/.."
+if [ "${SIGNOX_REQUIRE_ANDROID:-0}" = 1 ] && [ -z "${ANDROID_HOME:-}" ]; then
+    echo "ANDROID_HOME is required for the player checks." >&2
+    exit 1
+fi
 scripts/test-package.sh
 logs=$(mktemp -d)
 trap 'rm -rf "$logs"' EXIT
 
 # The player's end-to-end tests start this binary.
-cargo build -q -p signox-server
+cargo build --locked -q -p signox-server
 
 part() { name=$1; shift; ("$@") >"$logs/$name" 2>&1 & eval "pid_$name=$!"; }
 web() { cd web; [ -d node_modules ] || npm ci --no-audit --no-fund; npm test && npm run build; }
 android() { cd android; ./gradlew --continue :core:test :app:testDebugUnitTest :app:lintRelease :app:assembleDebug; }
 
 parts="rust web"
-part rust cargo test --workspace
+part rust cargo test --locked --workspace
 part web web
 if [ -n "${ANDROID_HOME:-}" ]; then parts="$parts android"; part android android; else echo "android: skipped, ANDROID_HOME is not set"; fi
 

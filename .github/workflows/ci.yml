@@ -17,33 +17,36 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 26
           cache: npm
           cache-dependency-path: web/package-lock.json
-      - uses: actions/setup-java@v6
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
           distribution: temurin
           java-version: 21
-      - uses: gradle/actions/setup-gradle@v6
-      - run: rustup toolchain install stable --profile minimal --component rustfmt && rustup default stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
+      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy && rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - run: cargo fmt --check
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Server, dashboard and player
-        run: scripts/check.sh
+        run: SIGNOX_REQUIRE_ANDROID=1 scripts/check.sh
+      - name: Native deployment
+        run: SIGNOX_SERVER_BINARY=target/debug/signox-server scripts/smoke-test.sh native
       - name: Dashboard in Chrome
         run: cd web && npm run test:browser
       - name: HTTPS and IPv6 probes
-        run: SIGNOX_SERVER_BINARY=target/debug/signox-server python3 scripts/test-transport.py
+        run: SIGNOX_REQUIRE_IPV6=1 SIGNOX_SERVER_BINARY=target/debug/signox-server python3 scripts/test-transport.py
       - name: Reject incomplete performance samples
         run: SIGNOX_SERVER_BINARY=target/debug/signox-server python3 scripts/test-measure.py
       - name: License texts are up to date
         run: python3 scripts/licenses.py --check
       - name: Release APK (unsigned)
         run: cd android && ./gradlew :app:assembleRelease
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: signox-player-debug
           path: android/app/build/outputs/apk/debug/app-debug.apk
@@ -52,6 +55,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
-      - run: scripts/smoke-test.sh docker
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Minimal image with host backup storage
+        run: |
+          work=$(mktemp -d)
+          sudo install -d -m 755 -o 10001 -g 10001 "$work/archives"
+          SIGNOX_SMOKE_BIND="$work/archives" scripts/smoke-test.sh docker
       - run: scripts/smoke-test.sh docker-ffmpeg
