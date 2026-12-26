@@ -1,7 +1,7 @@
 import { useState } from "preact/hooks";
 import { api, type Device, type DeviceSettings, type Media, type PlaylistSummary, type Schedule, type Settings } from "./api";
 import { ago, bytes, clock, hue } from "./format";
-import { Band, HourAxis, playlistName } from "./guide";
+import { Band, changes, HourAxis, playlistName } from "./guide";
 import { TIMEZONES } from "./settings";
 import { Await, Button, Confirm, Dialog, Empty, Field, type Question, Thumb, toast, useLoad, useSubmit } from "./ui";
 
@@ -155,7 +155,7 @@ function Plan({ device, playlists, schedules, hours = 24 }: { device: Device; pl
       ) : (
         <p class={next || device.timezone ? "quiet" : "unseen"}>
           {next
-            ? `${nameOf(first.playlist_id)} until ${clock(next.start_ms, timezone)}, then ${nameOf(next.playlist_id)}`
+            ? changes(segments, nameOf, (ms) => clock(ms, timezone))
             : `${nameOf(first.playlist_id)} for the next ${hours} hours`}
           {device.timezone && `. Local time in ${device.timezone}`}
         </p>

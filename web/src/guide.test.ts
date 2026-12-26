@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { Rule } from "./api";
-import { hourTicks, weekSpans } from "./guide";
+import { changes, hourTicks, weekSpans } from "./guide";
 
 const weekly = (days: number[], start_time: string, end_time: string): Rule => ({
   kind: "weekly",
@@ -27,4 +27,13 @@ test("hour ticks follow the zone, also with a half-hour offset", () => {
   const labels = (zone: string) => hourTicks(start, start + 6 * 3_600_000, zone, 3).map((t) => t.label);
   expect(labels("UTC")).toEqual(["03:00", "06:00"]);
   expect(labels("Asia/Kolkata")).toEqual(["09:00", "12:00"]);
+});
+
+test("coming changes as a sentence", () => {
+  const segments = [1, 2, 2, 1, 3, 1, 2].map((playlist_id, i) => ({ start_ms: i, end_ms: i + 1, schedule_id: null, playlist_id }));
+  const say = (n: number) => changes(segments.slice(0, n), (id) => `P${id}`, (ms) => `t${ms}`);
+  expect(say(1)).toBe("");
+  expect(say(4)).toBe("Next: P2 at t1, P1 at t3");
+  expect(say(6)).toBe("Next: P2 at t1, P1 at t3, P3 at t4, and 1 more change");
+  expect(say(7)).toBe("Next: P2 at t1, P1 at t3, P3 at t4, and 2 more changes");
 });

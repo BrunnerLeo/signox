@@ -102,5 +102,14 @@ export function WeekBand({ rule, playlist }: { rule: Rule; playlist: number }) {
   );
 }
 
+/** The coming changes as a sentence, because short blocks cannot show names. */
+export function changes(segments: Segment[], nameOf: (id: number | null) => string, time: (ms: number) => string): string {
+  const next = segments.slice(1).filter((s, i) => s.playlist_id !== segments[i]!.playlist_id);
+  if (next.length === 0) return "";
+  const shown = next.slice(0, 3).map((s) => `${nameOf(s.playlist_id)} at ${time(s.start_ms)}`);
+  const more = next.length - shown.length;
+  return `Next: ${shown.join(", ")}${more > 0 ? `, and ${more} more ${more === 1 ? "change" : "changes"}` : ""}`;
+}
+
 export const playlistName = (playlists: PlaylistSummary[]) => (id: number | null) =>
   playlists.find((p) => p.id === id)?.name ?? "Nothing";
