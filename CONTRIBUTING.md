@@ -46,9 +46,22 @@ discriminating contributions and exclude their authors.
 
 1. Raise the version in `Cargo.toml`, `web/package.json`, `compose.yaml` and
    `android/app/build.gradle.kts`. There, `versionCode` must grow, too.
-2. Update `CHANGELOG.md` and run `scripts/check.sh`,
+2. Update `CHANGELOG.md` and run `cargo build --release --locked`, `scripts/check.sh`,
    `scripts/smoke-test.sh docker` and `scripts/device-test.py`.
 3. Build the APK with the release key. **Always use the same key**: Android
    refuses updates that are signed with another one. Never commit it.
-4. Tag the commit as `v<version>` and attach the APK with its SHA-256 to the
+4. Test an upgrade on a disposable device. This removes any installed player
+   and reboots the device. Use an earlier APK that supports dashboard updates.
+
+   ```sh
+   python3 scripts/device-test.py <serial> --upgrade-from <previous-release.apk> --offline-schedule
+   ```
+
+5. From a clean checkout with fresh builds, run `scripts/package.sh`. Put
+   `aapt` and `apksigner` from the SDK build-tools on PATH. The script packages
+   the current host CMS binary and dashboard, both APKs, a Git source archive,
+   the commit ID and checksums in `dist/signox-<version>/`. Run
+   `shasum -a 256 -c SHA256SUMS` there to check the files. Keep the R8 mapping
+   from `android/app/build/outputs/mapping/release/` privately for crash reports.
+6. Tag the commit as `v<version>` and attach the APK with its SHA-256 to the
    release.
