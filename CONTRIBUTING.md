@@ -74,6 +74,11 @@ discriminating contributions and exclude their authors.
    is resolved beside that file. Keep the table in the release notes current
    with the version, code, byte count, APK hash and certificate digest.
    The build fails on stale notes, a changed certificate or a reused code.
+   The direct-install APK omits the optional encrypted
+   [Play Console dependency report](https://developer.android.com/build/dependencies#dependency-info)
+   because its bytes changed between builds of identical sources. Runtime
+   notices remain in the APK. When changing Android tooling compare the APK
+   you tested with the clean package using `cmp` and verify both signatures.
    For a new installation lineage only, use `SIGNOX_FIRST_RELEASE=1` instead.
    Existing players need the original signing key and a higher version code.
    Put

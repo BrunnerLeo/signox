@@ -13,6 +13,14 @@ val signing = signingFile.takeIf { it.exists() }
 android {
     namespace = "org.signox.player"
     compileSdk = 36
+
+    // Directly distributed APKs must match the reviewed release digest.
+    // The optional Play Console dependency block varies across clean builds.
+    // Keep platform signing, lint and the checked runtime notices in place.
+    dependenciesInfo {
+        includeInApk = false
+    }
+
     // Compile the shared sources against android.jar here, so NewApi and
     // platform org.json checks apply to offline sync as well as the UI.
     // :core still compiles and tests the same sources on a plain JVM.

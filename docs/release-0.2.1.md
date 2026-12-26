@@ -37,7 +37,7 @@ It uses the same database schema as 0.2.0 and accepts existing paired players.
 | Package | `org.signox.player` |
 | Version | 0.2.1, version code **4** |
 | Size | 617,711 bytes |
-| APK SHA-256 | `e794f326340b9ccf85852a51a570099325fb7e8755769da92a7c4a18a38ee1a0` |
+| APK SHA-256 | `98d90e8ef5fe5c3fb00b96d0e53b432876add615d8142c9a2e8767b057647330` |
 | Signing certificate SHA-256 | `f44674dafd789f1ba0b9d47878821cd142ce6f306cc93979a375cb5ed2a302d2` |
 
 Android determines whether the app can start automatically after a crash,
