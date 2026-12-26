@@ -20,6 +20,8 @@ export interface PlaylistSummary {
   duration_ms: number | null;
   updated_at: number;
   used_by: string[];
+  /** The first media of the playlist. */
+  preview: number[];
 }
 
 export type Fit = "contain" | "cover";

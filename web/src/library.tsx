@@ -76,7 +76,8 @@ export function Library() {
       }}
     >
       <div class="title">
-        <h1>Library</h1>
+        <h1 class="unseen">Library</h1>
+        <p>{media.data && media.data.length > 0 && `${media.data.length} ${media.data.length === 1 ? "file" : "files"}. Drop more anywhere on this page.`}</p>
         <UploadButton />
       </div>
       {uploads.length > 0 && (

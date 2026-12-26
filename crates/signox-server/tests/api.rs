@@ -597,6 +597,8 @@ async fn playlists_keep_order_and_protect_used_content() {
     assert_eq!(shown["items"][0]["duration_ms"], 10_000);
     assert_eq!(shown["items"][1]["duration_ms"], Value::Null);
     assert_eq!(shown["duration_ms"], 22_000);
+    let listed = cms.get("/api/playlists").await.json();
+    assert_eq!(listed[0]["preview"], json!([image, video, image]));
 
     cms.call("DELETE", &format!("/api/media/{video}"), Value::Null)
         .await

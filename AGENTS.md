@@ -15,6 +15,7 @@ for the structure.
 | Player tests, lint, APKs | `cd android && ./gradlew :core:test :app:testDebugUnitTest :app:lintRelease :app:assembleDebug :app:assembleRelease` |
 | Deployment test | `scripts/smoke-test.sh native` or `docker` |
 | Player on a device or emulator (resets the player, restarts the device) | `python3 scripts/device-test.py <serial>` |
+| License texts, after a change of dependencies | `python3 scripts/licenses.py` |
 | Measurements | `cargo build --release && python3 scripts/measure.py` |
 
 `:core:test` starts `target/debug/signox-server`, so run `cargo build` before,
@@ -42,6 +43,9 @@ of Android Studio works) and `ANDROID_HOME`.
   keystores.
 - The Content Security Policy forbids inline scripts, inline style attributes in
   HTML and foreign origins.
+- **Design of the dashboard**: neutral grey ground, white only for what can be
+  edited, black only for screens. The eight hues mean playlists and nothing
+  else. A state has a word and a shape, not only a colour.
 - Text in the interface: sentence case, active, says what to do next.
 - A bug fix comes with a test that fails without it.
 - Commits follow Conventional Commits.

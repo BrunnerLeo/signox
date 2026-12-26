@@ -11,6 +11,11 @@ export function SignIn({ onSignedIn }: { onSignedIn: (user: { username: string }
           <span key={n} class={`hue-${n}`} />
         ))}
       </div>
+      <div class="testcard steps-of-grey" aria-hidden="true">
+        {[0, 1, 2, 3, 4, 5].map((n) => (
+          <span key={n} class={`grey-${n}`} />
+        ))}
+      </div>
       <Await of={setup}>{({ needed }) => <Credentials first={needed} onSignedIn={onSignedIn} />}</Await>
     </main>
   );

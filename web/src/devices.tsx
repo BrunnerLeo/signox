@@ -1,6 +1,7 @@
 import { useState } from "preact/hooks";
 import { api, type Device, type DeviceSettings, type Media, type PlaylistSummary, type Schedule, type Settings } from "./api";
 import { ago, bytes, clock, hue } from "./format";
+import { Band, HourAxis, playlistName } from "./guide";
 import { TIMEZONES } from "./settings";
 import { Await, Button, Confirm, Dialog, Empty, Field, type Question, Thumb, toast, useLoad, useSubmit } from "./ui";
 
@@ -37,8 +38,8 @@ function Screen({ device: d, media }: { device: Device; media: Media[] }) {
 export function Devices() {
   const loaded = useLoad(
     async () => {
-      const [devices, playlists, media] = await Promise.all([api.devices(), api.playlists(), api.media()]);
-      return { devices, playlists, media };
+      const [devices, playlists, media, settings] = await Promise.all([api.devices(), api.playlists(), api.media(), api.settings()]);
+      return { devices, playlists, media, settings, now: Date.now() };
     },
     [],
     REFRESH,
@@ -47,38 +48,64 @@ export function Devices() {
   return (
     <>
       <div class="title">
-        <h1>Displays</h1>
+        <h1 class="unseen">Displays</h1>
+        <p>{loaded.data && summary(loaded.data.devices)}</p>
         <Button kind="primary" onClick={() => setPairing(true)}>
           Pair display
         </Button>
       </div>
       <Await of={loaded}>
-        {({ devices, playlists, media }) =>
+        {({ devices, playlists, media, settings, now }) =>
           devices.length === 0 ? (
             <FirstSteps media={media.length} playlists={playlists.length} />
           ) : (
-            <ul class="wall">
-              {devices.map((d) => {
-                const [tone, text] = condition(d);
-                const name = playlists.find((p) => p.id === (d.status?.playlist_id ?? d.expected_playlist_id))?.name;
-                return (
-                  <li key={d.id}>
-                    <a href={`#/displays/${d.id}`}>
-                      <Screen device={d} media={media} />
-                      <strong>{d.name}</strong>
-                      <span class={`state ${tone}`}>{tone === "good" && name ? `Playing ${name}` : text}</span>
-                    </a>
-                    <Plan device={d} playlists={playlists} />
-                  </li>
-                );
-              })}
-            </ul>
+            <div class="guide">
+              <HourAxis start={now} hours={24} zone={settings.timezone} step={3} />
+              <ul>
+                {devices.map((d) => {
+                  const [tone, text] = condition(d);
+                  return (
+                    <li key={d.id}>
+                      <a href={`#/displays/${d.id}`}>
+                        <Screen device={d} media={media} />
+                        <span class="grow">
+                          <strong>{d.name}</strong>
+                          <span class={`state ${tone}`}>{text}</span>
+                        </span>
+                      </a>
+                      <Plan device={d} playlists={playlists} />
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
           )
         }
       </Await>
       {pairing && <PairDialog onClose={() => setPairing(false)} onPaired={loaded.reload} />}
     </>
   );
+}
+
+/** For example "4 playing, 1 updating, 1 offline". */
+export function summary(devices: Device[]): string {
+  const counts = new Map<string, number>();
+  for (const d of devices) {
+    const [tone] = condition(d);
+    const word = !d.paired
+      ? "not paired"
+      : !d.online
+        ? "offline"
+        : tone === "good"
+          ? "playing"
+          : tone === "quiet"
+            ? "with nothing to show"
+            : tone === "bad" || (d.status && d.in_sync)
+              ? "with a problem"
+              : "updating";
+    counts.set(word, (counts.get(word) ?? 0) + 1);
+  }
+  return [...counts].map(([word, n]) => `${n} ${word}`).join(", ");
 }
 
 function FirstSteps({ media, playlists }: { media: number; playlists: number }) {
@@ -98,30 +125,20 @@ function FirstSteps({ media, playlists }: { media: number; playlists: number }) 
   );
 }
 
-/** The next hours of a display as a strip, coloured by playlist. */
+/** The next hours of a display. */
 function Plan({ device, playlists, schedules, hours = 24 }: { device: Device; playlists: PlaylistSummary[]; schedules?: Schedule[]; hours?: number }) {
   const settings = JSON.stringify([device.timezone, device.default_playlist_id, device.expected_schedule_id, device.expected_playlist_id]);
   const timeline = useLoad(() => api.timeline(device.id, hours), [device.id, hours, settings], 60_000);
   if (!timeline.data) return null;
   const { segments, timezone } = timeline.data;
   const first = segments[0];
-  const last = segments.at(-1);
-  if (!first || !last) return null;
-  const total = last.end_ms - first.start_ms;
-  const nameOf = (id: number | null) => playlists.find((p) => p.id === id)?.name ?? "Nothing";
+  if (!first) return null;
+  const nameOf = playlistName(playlists);
   const next = segments.find((s) => s.playlist_id !== first.playlist_id);
   return (
     <div class="plan">
-      <div class="strip" aria-hidden="true">
-        {segments.map((s) => (
-          <span
-            key={s.start_ms}
-            class={s.playlist_id === null ? "none" : hue(s.playlist_id)}
-            style={{ flexGrow: ((s.end_ms - s.start_ms) / total) * 1000 }}
-            title={`${nameOf(s.playlist_id)}, ${clock(s.start_ms, timezone)} to ${clock(s.end_ms, timezone)}`}
-          />
-        ))}
-      </div>
+      {schedules && <HourAxis start={first.start_ms} hours={hours} zone={timezone} step={6} />}
+      <Band segments={segments} nameOf={nameOf} />
       {schedules ? (
         <ul class="plan-list">
           {segments.map((s) => (
@@ -136,8 +153,11 @@ function Plan({ device, playlists, schedules, hours = 24 }: { device: Device; pl
           ))}
         </ul>
       ) : (
-        <p class="quiet">
-          {next ? `${nameOf(next.playlist_id)} from ${clock(next.start_ms, timezone)}` : `No change in the next ${hours} hours`}
+        <p class={next || device.timezone ? "quiet" : "unseen"}>
+          {next
+            ? `${nameOf(first.playlist_id)} until ${clock(next.start_ms, timezone)}, then ${nameOf(next.playlist_id)}`
+            : `${nameOf(first.playlist_id)} for the next ${hours} hours`}
+          {device.timezone && `. Local time in ${device.timezone}`}
         </p>
       )}
     </div>

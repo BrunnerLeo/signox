@@ -87,9 +87,8 @@ function App() {
         Skip to content
       </a>
       <header class="bar">
-        <a class="brand" href="#/displays">
-          <img src="/icon.svg" alt="" width="28" height="28" />
-          Signox
+        <a class="brand" href="#/displays" aria-label="Signox">
+          <img src="/icon.svg" alt="" width="40" height="40" />
         </a>
         <nav aria-label="Main">
           {SECTIONS.map(([key, label]) => (

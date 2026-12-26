@@ -38,6 +38,11 @@ export function days(list: number[]): string {
   if (key === "1234567") return "Every day";
   if (key === "12345") return "Monday to Friday";
   if (key === "67") return "Weekends";
+  const first = sorted[0];
+  const last = sorted.at(-1);
+  if (first && last && sorted.length > 2 && last - first === sorted.length - 1) {
+    return `${WEEKDAYS[first - 1]} to ${WEEKDAYS[last - 1]}`;
+  }
   return sorted.map((d) => WEEKDAYS[d - 1]).join(", ");
 }
 
@@ -82,6 +87,18 @@ export function clock(ms: number, timeZone: string, withDay = false): string {
     minute: "2-digit",
     ...(withDay && { weekday: "short", day: "numeric", month: "short" }),
   });
+}
+
+const zoneFormats = new Map<string, Intl.DateTimeFormat>();
+
+/** The local time in a zone as HH:MM. */
+export function zonedTime(ms: number, timeZone: string): string {
+  let format = zoneFormats.get(timeZone);
+  if (!format) {
+    format = new Intl.DateTimeFormat("en-GB", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+    zoneFormats.set(timeZone, format);
+  }
+  return format.format(ms);
 }
 
 export function fileLabel(name: string): string {

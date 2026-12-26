@@ -23,6 +23,8 @@ pub struct Summary {
     updated_at: i64,
     /// Where the playlist is used: displays, schedules or the global default.
     used_by: Vec<String>,
+    /// The first media, as a picture of the playlist.
+    preview: Vec<i64>,
 }
 
 #[derive(Serialize)]
@@ -73,7 +75,9 @@ const SELECT: &str = "SELECT p.id, p.name, p.updated_at,
     (SELECT json_group_array(label) FROM (
        SELECT 'Default for all displays' AS label FROM settings WHERE key = 'default_playlist_id' AND value = CAST(p.id AS TEXT)
        UNION ALL SELECT 'Display “' || d.name || '”' FROM devices d WHERE d.default_playlist_id = p.id
-       UNION ALL SELECT 'Schedule “' || s.name || '”' FROM schedules s WHERE s.playlist_id = p.id))
+       UNION ALL SELECT 'Schedule “' || s.name || '”' FROM schedules s WHERE s.playlist_id = p.id)),
+    (SELECT json_group_array(media_id) FROM (
+       SELECT media_id FROM playlist_items i WHERE i.playlist_id = p.id ORDER BY i.position LIMIT 6))
     FROM playlists p";
 
 fn from_row(r: &Row) -> rusqlite::Result<Summary> {
@@ -84,6 +88,7 @@ fn from_row(r: &Row) -> rusqlite::Result<Summary> {
         item_count: r.get(3)?,
         duration_ms: r.get(4)?,
         used_by: serde_json::from_str(&r.get::<_, String>(5)?).unwrap_or_default(),
+        preview: serde_json::from_str(&r.get::<_, String>(6)?).unwrap_or_default(),
     })
 }
 

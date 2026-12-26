@@ -52,7 +52,7 @@ curl -b cookies -H 'X-Signox-Request: 1' --data-binary @promo.mp4 \
 
 | Request | Meaning |
 | --- | --- |
-| `GET /api/playlists` | List with `item_count`, `duration_ms`, `used_by` |
+| `GET /api/playlists` | List with `item_count`, `duration_ms`, `used_by` and `preview` (the first six media) |
 | `POST /api/playlists` | Create |
 | `GET`, `PUT`, `DELETE /api/playlists/{id}` | Read, replace, delete (`409 in_use`) |
 

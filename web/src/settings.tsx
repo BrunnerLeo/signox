@@ -13,12 +13,10 @@ export function SettingsPage({ username }: { username: string }) {
   const signOut = () => api.logout().then(() => location.reload(), toastError);
   return (
     <>
-      <div class="title">
-        <h1>Settings</h1>
-      </div>
+      <h1 class="unseen">Settings</h1>
       <Await of={loaded}>
         {({ settings, playlists, overview: o }) => (
-          <div class="columns">
+          <div class="settings">
             <Defaults key={JSON.stringify(settings)} settings={settings} playlists={playlists} onSaved={loaded.reload} />
             <Password />
             <section>

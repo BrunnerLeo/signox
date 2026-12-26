@@ -7,12 +7,16 @@ import { Await, Button, Confirm, Dialog, Empty, Field, Icon, Problem, Thumb, toa
 const count = (n: number) => `${n} ${n === 1 ? "item" : "items"}`;
 
 export function Playlists() {
-  const playlists = useLoad(api.playlists);
+  const playlists = useLoad(async () => {
+    const [list, media] = await Promise.all([api.playlists(), api.media()]);
+    return list.map((p) => ({ ...p, pictures: p.preview.map((id) => media.find((m) => m.id === id)) }));
+  });
   const [creating, setCreating] = useState(false);
   return (
     <>
       <div class="title">
-        <h1>Playlists</h1>
+        <h1 class="unseen">Playlists</h1>
+        <p>{playlists.data && playlists.data.length > 0 && "Each playlist has its own colour in the guide and in schedules."}</p>
         <Button kind="primary" onClick={() => setCreating(true)}>
           New playlist
         </Button>
@@ -24,16 +28,24 @@ export function Playlists() {
               <p>A playlist is a sequence of videos and images that a display repeats.</p>
             </Empty>
           ) : (
-            <ul class="rows">
+            <ul class="playlists">
               {list.map((p) => (
                 <li key={p.id}>
                   <a href={`#/playlists/${p.id}`}>
-                    <span class={`swatch ${hue(p.id)}`} />
-                    <strong>{p.name}</strong>
-                    <span>
-                      {p.item_count === 0
-                        ? "Empty"
-                        : `${count(p.item_count)}${p.duration_ms === null ? "" : `, ${duration(p.duration_ms)}`}`}
+                    <span class={`tab ${hue(p.id)}`} />
+                    <span class="what">
+                      <strong>{p.name}</strong>
+                      <span>
+                        {p.item_count === 0
+                          ? "Empty"
+                          : `${count(p.item_count)}${p.duration_ms === null ? "" : `, repeats every ${duration(p.duration_ms)}`}`}
+                      </span>
+                    </span>
+                    <span class="film">
+                      {p.pictures.map((m, i) => (
+                        <Thumb key={i} media={m} />
+                      ))}
+                      {p.item_count > p.pictures.length && <span>{p.item_count - p.pictures.length} more</span>}
                     </span>
                     <span class="quiet">{p.used_by.length === 0 ? "Not in use" : p.used_by.join(", ")}</span>
                   </a>
@@ -153,66 +165,76 @@ function Editor({ playlist, media, onSaved }: { playlist: Playlist; media: Media
           <Button onClick={() => setAdding(true)}>Add items</Button>
         </Empty>
       ) : (
-        <ol class="items">
-          {rows.map((row, index) => {
-            const m = byId.get(row.media_id);
-            const label = m ? fileLabel(m.name) : "Deleted file";
-            return (
-              <li
-                key={row.key}
-                draggable
-                class={dragged === index ? "dragged" : undefined}
-                onDragStart={() => setDragged(index)}
-                onDragEnd={() => setDragged(null)}
-                onDragOver={(e) => {
-                  e.preventDefault();
-                  if (dragged !== null && dragged !== index) {
-                    move(dragged, index);
-                    setDragged(index);
-                  }
-                }}
-                onDrop={(e) => e.preventDefault()}
-              >
-                <Thumb media={m} />
-                <div class="grow">
-                  <strong>{label}</strong>
-                  <span class="quiet">{m && describe(m)}</span>
-                </div>
-                {m?.kind === "image" && (
+        <>
+          <div class="reel" aria-hidden="true">
+            {rows.map((row, i) => (
+              <span key={row.key} class={hue(playlist.id)} style={{ flexGrow: lengths[i] ?? 10_000 }}>
+                <Thumb media={byId.get(row.media_id)} />
+                <b>{lengths[i] == null ? "" : duration(lengths[i])}</b>
+              </span>
+            ))}
+          </div>
+          <ol class="items">
+            {rows.map((row, index) => {
+              const m = byId.get(row.media_id);
+              const label = m ? fileLabel(m.name) : "Deleted file";
+              return (
+                <li
+                  key={row.key}
+                  draggable
+                  class={dragged === index ? "dragged" : undefined}
+                  onDragStart={() => setDragged(index)}
+                  onDragEnd={() => setDragged(null)}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    if (dragged !== null && dragged !== index) {
+                      move(dragged, index);
+                      setDragged(index);
+                    }
+                  }}
+                  onDrop={(e) => e.preventDefault()}
+                >
+                  <Thumb media={m} />
+                  <div class="grow">
+                    <strong>{label}</strong>
+                    <span class="quiet">{m && describe(m)}</span>
+                  </div>
+                  {m?.kind === "image" && (
+                    <label class="inline">
+                      Seconds
+                      <input
+                        type="number"
+                        min="1"
+                        max="86400"
+                        required
+                        value={(row.duration_ms ?? 10_000) / 1000}
+                        onChange={(e) => patch(index, { duration_ms: Math.round(e.currentTarget.valueAsNumber * 1000) || null })}
+                      />
+                    </label>
+                  )}
                   <label class="inline">
-                    Seconds
-                    <input
-                      type="number"
-                      min="1"
-                      max="86400"
-                      required
-                      value={(row.duration_ms ?? 10_000) / 1000}
-                      onChange={(e) => patch(index, { duration_ms: Math.round(e.currentTarget.valueAsNumber * 1000) || null })}
-                    />
+                    Fit
+                    <select value={row.fit} onChange={(e) => patch(index, { fit: e.currentTarget.value as Fit })}>
+                      <option value="contain">Show everything</option>
+                      <option value="cover">Fill the screen</option>
+                    </select>
                   </label>
-                )}
-                <label class="inline">
-                  Fit
-                  <select value={row.fit} onChange={(e) => patch(index, { fit: e.currentTarget.value as Fit })}>
-                    <option value="contain">Show everything</option>
-                    <option value="cover">Fill the screen</option>
-                  </select>
-                </label>
-                <div class="row-buttons">
-                  <Button label={`Move ${label} up`} disabled={index === 0} onClick={() => move(index, index - 1)}>
-                    <Icon name="up" />
-                  </Button>
-                  <Button label={`Move ${label} down`} disabled={index === rows.length - 1} onClick={() => move(index, index + 1)}>
-                    <Icon name="down" />
-                  </Button>
-                  <Button label={`Remove ${label}`} onClick={() => setRows((r) => r.filter((_, i) => i !== index))}>
-                    <Icon name="close" />
-                  </Button>
-                </div>
-              </li>
-            );
-          })}
-        </ol>
+                  <div class="row-buttons">
+                    <Button label={`Move ${label} up`} disabled={index === 0} onClick={() => move(index, index - 1)}>
+                      <Icon name="up" />
+                    </Button>
+                    <Button label={`Move ${label} down`} disabled={index === rows.length - 1} onClick={() => move(index, index + 1)}>
+                      <Icon name="down" />
+                    </Button>
+                    <Button label={`Remove ${label}`} onClick={() => setRows((r) => r.filter((_, i) => i !== index))}>
+                      <Icon name="close" />
+                    </Button>
+                  </div>
+                </li>
+              );
+            })}
+          </ol>
+        </>
       )}
       <section class="danger-zone">
         <p>
