@@ -148,8 +148,9 @@ class MainActivityTest {
         store("poster.png", "poster.jpg")
         app.state.position = Position(1, 1, 2, 1000)
         launch()
+        app.state.position = null
         controller.pause().stop()
-        await("the position is stored again") { app.state.position != Position(1, 1, 2, 1000) }
+        await("the position is stored again") { app.state.position != null }
         assertEquals(1 to 2L, app.state.position!!.let { it.index to it.mediaId })
         controller.start().resume()
     }

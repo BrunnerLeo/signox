@@ -3,6 +3,7 @@ package org.signox.core
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 
@@ -74,4 +75,9 @@ class StateStore(private val dir: File) {
             JSONObject().put("playlist", it.playlistId).put("index", it.index)
                 .put("media", it.mediaId).put("position", it.positionMs)
         })
+
+    /** Messages for the CMS that were not sent yet. */
+    var events: List<JSONObject>
+        get() = read("events.json") { json -> json.getJSONArray("events").let { a -> List(a.length(), a::getJSONObject) } }.orEmpty()
+        set(value) = write("events.json", if (value.isEmpty()) null else JSONObject().put("events", JSONArray(value)))
 }

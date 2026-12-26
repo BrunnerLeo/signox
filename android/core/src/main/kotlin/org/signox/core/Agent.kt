@@ -90,7 +90,7 @@ class Agent(
     private var running: Session? = null
 
     private var playback = PlaybackState()
-    private val events = ArrayDeque<JSONObject>()
+    private val events = ArrayDeque(state.events)
     private var reportDue = false
 
     /** One start/stop cycle, so that late threads of an old one do nothing. */
@@ -135,6 +135,11 @@ class Agent(
             forget()
             state.connection = connection
         }
+        // Messages for the old server are none of the new one's business.
+        lock.withLock {
+            events.clear()
+            saveEvents()
+        }
         listener.onContent()
         if (restart) start()
     }
@@ -151,8 +156,16 @@ class Agent(
     fun event(code: String, message: String, at: Long = System.currentTimeMillis()) = lock.withLock {
         if (events.size >= MAX_EVENTS) events.removeFirst()
         events.addLast(JSONObject().put("at", at).put("code", code).put("message", message))
+        saveEvents()
         reportDue = true
         wake.signalAll()
+    }
+
+    /** Messages often matter most when there is no connection and power fails. */
+    private fun saveEvents() = try {
+        state.events = events.toList()
+    } catch (_: IOException) {
+        // They are still sent unless the app ends before.
     }
 
     /**
@@ -369,7 +382,10 @@ class Agent(
                 }
                 try {
                     CmsClient(connection.server, connection.pin).report(connection.token, report)
-                    lock.withLock { events.removeAll { e -> sent.any { it === e } } }
+                    if (sent.isNotEmpty()) lock.withLock {
+                        events.removeAll { e -> sent.any { it === e } }
+                        saveEvents()
+                    }
                 } catch (_: IOException) {
                     // The synchronisation reports connection problems. Events
                     // stay queued for the next report.

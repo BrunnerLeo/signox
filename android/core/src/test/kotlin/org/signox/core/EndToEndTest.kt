@@ -238,6 +238,22 @@ class LimitsTest : EndToEnd() {
         Thread.sleep(1500)
         assertEquals("sent once", 1, Regex("Test message").findAll(cms.call("GET", "/api/devices/$id/events")).count())
     }
+
+    @Test
+    fun `events survive restarts while the CMS is away`() {
+        val first = player()
+        val id = first.pairWith(cms)
+        cms.kill()
+        first.agent.event("crash", "Offline message")
+        first.close()
+        player().close()
+
+        cms.start()
+        player().agent.start()
+        val events = { Regex("Offline message").findAll(cms.call("GET", "/api/devices/$id/events")).count() }
+        await("the event arrives") { events() == 1 }
+        await("sent events are forgotten") { player().state.events.isEmpty() }
+    }
 }
 
 class TlsTest {
