@@ -205,6 +205,26 @@ class MainActivityTest {
     }
 
     @Test
+    fun `a new PIN applies before the files of new content have arrived`() {
+        store("poster.png")
+        val missing = """{"id": 9, "name": "large.mp4", "kind": "video", "mime": "video/mp4", "size": 2000000000, "sha256": "${"f".repeat(64)}"}"""
+        app.state.pending = Manifest.parse(
+            "r2",
+            """{"device": {"name": "Lobby", "timezone": "UTC", "rotation": 0, "volume": 50, "menu_pin": "0420"}, "default_playlist": 1,
+                "playlists": [{"id": 1, "name": "P", "items": [{"media_id": 9, "duration_ms": 5000, "fit": "contain"}]}],
+                "schedules": [], "media": [$missing]}""",
+        )
+        app.onCreate()
+        launch()
+        activity.onKeyDown(android.view.KeyEvent.KEYCODE_MENU, android.view.KeyEvent(0, android.view.KeyEvent.KEYCODE_MENU))
+        assertTrue(visible(R.id.lock))
+        assertFalse(visible(R.id.menu))
+        activity.findViewById<EditText>(R.id.pin).setText("0420")
+        view(R.id.unlock).performClick()
+        assertTrue(visible(R.id.menu))
+    }
+
+    @Test
     fun `changing the server needs two presses and deletes everything`() {
         store("poster.png")
         launch()

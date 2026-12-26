@@ -370,7 +370,7 @@ class MainActivity : Activity() {
 
     /** Asks for the PIN first if the CMS has set one. Without a server there is nothing to protect. */
     private fun openMenu() {
-        if (app.state.connection == null || app.agent.active?.menuPin == null) return showMenu()
+        if (app.state.connection == null || app.agent.menuPin == null) return showMenu()
         pin.setText("")
         pin.error = null
         lock.show(true)
@@ -381,7 +381,7 @@ class MainActivity : Activity() {
 
     private fun checkPin() {
         val now = SystemClock.elapsedRealtime()
-        val expected = app.agent.active?.menuPin
+        val expected = app.agent.menuPin
         when {
             now < pinBlockedUntil -> pin.error = getString(R.string.pin_wait)
             expected == null || pin.text.toString() == expected -> {

@@ -76,6 +76,11 @@ class StateStore(private val dir: File) {
                 .put("media", it.mediaId).put("position", it.positionMs)
         })
 
+    /** SHA-256 of the build of the app that was handed to the system or refused. */
+    var triedApp: String?
+        get() = read("app.json") { it.getString("tried") }
+        set(value) = write("app.json", value?.let { JSONObject().put("tried", it) })
+
     /** Messages for the CMS that were not sent yet. */
     var events: List<JSONObject>
         get() = read("events.json") { json -> json.getJSONArray("events").let { a -> List(a.length(), a::getJSONObject) } }.orEmpty()

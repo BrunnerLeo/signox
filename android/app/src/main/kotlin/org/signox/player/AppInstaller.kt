@@ -52,8 +52,9 @@ class AppInstaller(private val context: Context) {
         // Without a question on the screen, where the system allows that.
         if (Build.VERSION.SDK_INT >= 31) params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
         val installer = packages.packageInstaller
-        val id = installer.createSession(params)
+        var id = -1
         try {
+            id = installer.createSession(params)
             installer.openSession(id).use { session ->
                 session.openWrite("signox.apk", 0, file.length()).use { out ->
                     file.inputStream().use { it.copyTo(out) }
@@ -67,11 +68,12 @@ class AppInstaller(private val context: Context) {
                 session.commit(result.intentSender)
             }
         } catch (e: IOException) {
-            runCatching { installer.abandonSession(id) }
+            if (id >= 0) runCatching { installer.abandonSession(id) }
             throw e
-        } catch (e: SecurityException) {
-            runCatching { installer.abandonSession(id) }
-            throw IOException(e.message, e)
+        } catch (e: RuntimeException) {
+            // For example a device policy that forbids installations.
+            if (id >= 0) runCatching { installer.abandonSession(id) }
+            throw IOException(e.message ?: e.javaClass.simpleName, e)
         }
     }
 

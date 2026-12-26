@@ -263,6 +263,58 @@ class LimitsTest : EndToEnd() {
     }
 
     @Test
+    fun `new content does not wait for an app update`() {
+        val network = Network(cms.port).closing()
+        val player = player()
+        player.pairWith(cms, network.url)
+        val playingAtInstall = java.util.concurrent.CopyOnWriteArrayList<List<String>>()
+        player.install = { playingAtInstall.add(player.playing()) }
+        // Both arrive in one answer of the CMS.
+        network.connected = false
+        cms.default(cms.playlist("Loop", cms.upload(fixture("red-2s.mp4"))))
+        cms.offerApp("PK\u0003\u0004 AndroidManifest.xml classes.dex first".toByteArray())
+        network.connected = true
+        await("the app is handed over") { playingAtInstall.isNotEmpty() }
+        assertEquals(listOf(listOf("red-2s.mp4")), playingAtInstall)
+    }
+
+    @Test
+    fun `a system that forbids installations does not stop the player, also after a restart`() {
+        val player = player()
+        val id = player.pairWith(cms)
+        var attempts = 0
+        player.install = {
+            attempts++
+            throw SecurityException("installations are not allowed on this device")
+        }
+        val apk = "PK\u0003\u0004 AndroidManifest.xml classes.dex ".toByteArray()
+        cms.offerApp(apk)
+        await("the reason reaches the CMS") { "installations are not allowed" in cms.call("GET", "/api/devices/$id/events") }
+        val red = cms.upload(fixture("red-2s.mp4"))
+        val loop = cms.playlist("Loop", red)
+        cms.default(loop)
+        await("content still arrives") { player.playing() == listOf("red-2s.mp4") }
+        assertEquals(1, attempts)
+
+        // The same build is not tried again when the app starts anew.
+        player.close()
+        val restarted = player()
+        restarted.install = { attempts++ }
+        restarted.agent.start()
+        cms.change(loop, "Loop", red, red)
+        await("the restarted player synchronises") { restarted.playing().size == 2 }
+        assertEquals(1, attempts)
+        // Another build, or the same one offered anew, gets its own attempt.
+        cms.offerApp(apk + 1)
+        await("the other build is handed over") { attempts == 2 }
+        cms.call("DELETE", "/api/player-app")
+        cms.change(loop, "Loop", red)
+        await("the offer is gone") { restarted.playing().size == 1 }
+        cms.offerApp(apk + 1)
+        await("the build that is offered again is handed over") { attempts == 3 }
+    }
+
+    @Test
     fun `events and playback reach the CMS`() {
         val red = cms.upload(fixture("red-2s.mp4"))
         val loop = cms.playlist("Loop", red)

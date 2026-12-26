@@ -225,6 +225,10 @@ run it. Conditions:
   From Android 12 on, later updates install without a question on most devices;
   some manufacturers always ask.
 - The app restarts by itself only if it [starts automatically](#start-automatically).
+- A display tries each build once, also across restarts. To have a refused or
+  unconfirmed build tried again, remove it in the dashboard and upload it
+  again. New content is fetched before the app, so an update that fails does
+  not hold it up.
 
 Try a new build on one display before you upload it for all: remove the other
 displays' network or pair a test display with a second CMS.
@@ -233,7 +237,9 @@ displays' network or pair a test display with a second CMS.
 
 **Settings** takes a PIN of 4 to 8 digits. Displays then ask for it before
 their menu opens, also without a connection. After five wrong attempts the
-question is blocked for a minute. A display that is not paired has no PIN. If
+question is blocked for a minute. A new PIN applies as soon as the display has
+heard of it, before the files of new content are downloaded. A display that is
+not paired has no PIN. If
 the server is lost, such a display can only be reset by deleting the data of
 the app in Android's settings.
 

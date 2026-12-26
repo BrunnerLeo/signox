@@ -80,6 +80,13 @@ class Agent(
     @Volatile
     private var pending: Manifest? = state.pending?.takeIf { it.revision != active?.revision }
 
+    /**
+     * The PIN for the menu, from the newest content that the CMS has sent. It
+     * does not wait for the files of that content: a PIN is set when someone
+     * should be kept out now.
+     */
+    val menuPin: String? get() = (pending ?: active)?.menuPin
+
     @Volatile
     var phase: Phase = Phase.NeedsServer
         private set
@@ -306,6 +313,7 @@ class Agent(
     }
 
     private fun forget() {
+        state.triedApp = null
         active = null
         pending = null
         state.active = null
@@ -317,7 +325,8 @@ class Agent(
     /** One round: ask for changes, download what is missing, switch over. */
     private fun synchronise(session: Session, client: CmsClient, token: String) {
         val current = pending ?: active
-        val complete = pending == null && current != null && media.missing(current).isEmpty()
+        // Waiting long for news is right only when nothing is left to fetch.
+        val complete = pending == null && current != null && media.missing(current).isEmpty() && appToFetch() == null
         val fresh = client.manifest(token, current?.revision, if (complete) timing.longPollSeconds else 0)
         if (fresh != null) synchronized(content) {
             session.check()
@@ -325,7 +334,6 @@ class Agent(
             pending = fresh.takeIf { it.revision != active?.revision }
             state.pending = pending
         }
-        update(session, client, token)
         val target = pending ?: active ?: return
         clean()
         fetch(session, client, token, target)
@@ -342,36 +350,62 @@ class Agent(
             clean()
         }
         if (media.missing(target).isEmpty()) session.set(SyncState())
+        // Last, because the content matters more than a newer app.
+        update(session, client, token)
     }
 
-    /** A build that was handed to the system or refused; it is not tried again. */
-    private var triedApp: String? = null
-
-    /** Fetches the build of the app that the CMS offers and has it installed. */
+    /**
+     * Fetches the build of the app that the CMS offers and has it installed.
+     * Each build is handed to the system once. The mark is stored, so that a
+     * build that Android refuses, or that nobody confirms on the screen, does
+     * not come up again after every restart. Offering no build or another one
+     * removes the mark.
+     */
     private fun update(session: Session, client: CmsClient, token: String) {
         val updates = updates ?: return
         val offer = (pending ?: active)?.app
-        val installed = updates.installed()
-        if (offer == null || offer.sha256 == installed) return updates.store.retain(emptyList())
-        if (installed == null || offer.sha256 == triedApp) return
+        if (offer == null || offer.sha256 == updates.installed()) {
+            if (state.triedApp != null) state.triedApp = null
+            return updates.store.retain(emptyList())
+        }
+        if (appToFetch()?.sha256 != offer.sha256) return
         val file = Media(0, "the app update", false, "application/vnd.android.package-archive", offer.size, offer.sha256)
         updates.store.retain(listOf(file))
+        val refused = { reason: String? ->
+            state.triedApp = offer.sha256
+            event("app_update", "The app update was not installed: $reason")
+        }
         try {
             if (!updates.store.has(file)) updates.store.download(file) { offset, consume ->
                 client.downloadApp(token, offset) { start, input -> consume(start, input.guarded(session)) }
             }
             session.check()
-            triedApp = offer.sha256
+            state.triedApp = offer.sha256
             updates.install(updates.store.file(file))
+        } catch (e: StoppedException) {
+            throw e
         } catch (e: IOException) {
-            // Without a connection the next round tries again. Everything else
-            // would fail the same way, and the content matters more.
-            val permanent = triedApp == offer.sha256 || e is StorageFullException || e is CorruptDownloadException ||
-                (e is ServerException && e.status == 404)
-            if (!permanent) throw e
-            triedApp = offer.sha256
-            event("app_update", "The app update was not installed: ${e.message}")
+            // The loop deals with a display that was revoked.
+            if (e is ServerException && e.status == 401) throw e
+            val handedOver = state.triedApp == offer.sha256
+            val sameNextTime = e is StorageFullException || e is CorruptDownloadException ||
+                (e is ServerException && e.status in 400..499)
+            if (handedOver || sameNextTime) return refused(e.message)
+            // No connection or a server in trouble: the next round continues
+            // the download. The content of this round is in place already.
+            throw e
+        } catch (e: RuntimeException) {
+            // The system forbids installations, for example by a device policy.
+            refused(e.message ?: e.javaClass.simpleName)
         }
+    }
+
+    /** The offered build, if it is not the running one and was not tried yet. */
+    private fun appToFetch(): AppOffer? {
+        val updates = updates ?: return null
+        val offer = (pending ?: active)?.app ?: return null
+        val installed = updates.installed() ?: return null
+        return offer.takeIf { it.sha256 != installed && it.sha256 != state.triedApp }
     }
 
     private fun clean() {
