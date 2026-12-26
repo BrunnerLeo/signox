@@ -48,6 +48,7 @@ class MainActivity : Activity() {
     private val handler = Handler(Looper.getMainLooper())
     private var playback: Playback? = null
     private var selection: Selection? = null
+    private var playbackPairing = 0L
 
     /** Failed attempts per file (by hash) since [failuresSince]. */
     private val failures = HashMap<String, Int>()
@@ -148,6 +149,7 @@ class MainActivity : Activity() {
         val uptime = SystemClock.elapsedRealtime()
         playback.watch(uptime)
 
+        val pairing = app.agent.pairingGeneration
         val manifest = app.agent.active
         if (manifest?.revision != revision || uptime - failuresSince > FORGET_FAILURES_MS) {
             // New content or enough time: give failed files another chance.
@@ -165,9 +167,11 @@ class MainActivity : Activity() {
         selection = next
         if (next == null || next.clips.isEmpty()) {
             if (old == null || old.clips.isNotEmpty()) playback.stop()
+            playbackPairing = pairing
             app.recovery.playing(null)
             app.agent.inUse = emptyList()
-        } else if (old == null || old.key != next.key || old.playlistId != next.playlistId) {
+        } else if (old == null || playbackPairing != pairing || old.key != next.key || old.playlistId != next.playlistId) {
+            playbackPairing = pairing
             val (index, position) = startOf(next, first = old == null)
             // Files of both lists may be open during the change.
             app.agent.inUse = (old?.clips.orEmpty() + next.clips).map(Clip::media)
@@ -199,9 +203,10 @@ class MainActivity : Activity() {
         val clip = playback.current ?: return
         savedAt = SystemClock.elapsedRealtime()
         val position = Position(playlist, playback.index, clip.media.id, playback.positionMs)
+        val pairing = playbackPairing
         app.io.execute {
             try {
-                app.state.position = position
+                app.agent.savePosition(position, pairing)
             } catch (_: IOException) {
                 // Only the exact position after a restart is lost.
             }
@@ -215,7 +220,7 @@ class MainActivity : Activity() {
             s.clips.isEmpty() -> "error"
             else -> "playing"
         }
-        app.agent.playbackChanged(PlaybackState(state, s?.playlistId, s?.scheduleId, playback?.current?.media?.id))
+        app.agent.playbackChanged(PlaybackState(state, s?.playlistId, s?.scheduleId, playback?.current?.media?.id), playbackPairing)
     }
 
     private fun clipStarted(clip: Clip) {
@@ -224,12 +229,17 @@ class MainActivity : Activity() {
     }
 
     private fun clipFailed(clip: Clip, reason: String) {
+        val player = playback ?: return
+        val pairing = playbackPairing
         val playlist = selection?.playlistId
-        val index = playback?.index ?: 0
+        val index = player.index
         app.io.execute {
             val intact = app.agent.checkFile(clip.media)
-            app.agent.event("playback", "${clip.media.name} failed: ${if (intact) reason else "the stored file was damaged"}")
-            handler.post { recover(clip, intact, playlist, index) }
+            val message = "${clip.media.name} failed: ${if (intact) reason else "the stored file was damaged"}"
+            app.agent.event("playback", message, pairing = pairing)
+            handler.post {
+                if (playback === player && app.agent.pairingGeneration == pairing) recover(clip, intact, playlist, index)
+            }
         }
     }
 

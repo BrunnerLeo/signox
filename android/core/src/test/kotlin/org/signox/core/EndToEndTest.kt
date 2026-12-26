@@ -6,6 +6,9 @@ import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import org.json.JSONObject
@@ -360,6 +363,40 @@ class LimitsTest : EndToEnd() {
         assertFalse(cms.device(id).getBoolean("in_sync"))
         free = Long.MAX_VALUE
         await("continues once there is space") { player.playing() == listOf("big.mp4") }
+    }
+
+    @Test
+    fun `a late verification cannot send the previous display's playback event`() {
+        cms.default(cms.playlist("Loop", cms.upload(fixture("red-2s.mp4"))))
+        val player = player()
+        val id = player.pairWith(cms)
+        await("content") { player.playing().isNotEmpty() }
+        val file = player.agent.active!!.media.values.single()
+        val pairing = player.agent.pairingGeneration
+        val reading = CountDownLatch(1)
+        val finish = CountDownLatch(1)
+        val check = FutureTask {
+            val intact = player.store.verify(file) { path ->
+                path.inputStream().also {
+                    reading.countDown()
+                    assertTrue(finish.await(15, TimeUnit.SECONDS))
+                }
+            }
+            player.agent.event("playback", "previous display: ${file.name}", pairing = pairing)
+            player.agent.savePosition(Position(1, 0, file.id, 500L), pairing)
+            intact
+        }
+        Thread(check).start()
+        try {
+            assertTrue(reading.await(5, TimeUnit.SECONDS))
+            cms.call("DELETE", "/api/devices/$id/credential")
+            await("the next pairing") { (player.agent.phase as? Phase.Pairing)?.code != null }
+        } finally {
+            finish.countDown()
+        }
+        assertFalse(check.get(5, TimeUnit.SECONDS))
+        assertTrue(player.state.events.isEmpty())
+        assertNull(player.state.position)
     }
 
     @Test

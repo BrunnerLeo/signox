@@ -112,6 +112,10 @@ class Agent(
     private var unpairedToSave: Connection? = null
 
     private var playback = PlaybackState()
+    /** Identifies queued work from this pairing, even across activity restarts. */
+    @Volatile
+    var pairingGeneration = 0L
+        private set
     private val events = ArrayDeque(state.events)
     private var reportDue = false
 
@@ -194,7 +198,8 @@ class Agent(
         }
     }
 
-    fun playbackChanged(state: PlaybackState) = lock.withLock {
+    fun playbackChanged(state: PlaybackState, pairing: Long = pairingGeneration) = lock.withLock {
+        if (pairing != pairingGeneration) return@withLock
         if (state != playback) {
             playback = state
             reportDue = true
@@ -203,12 +208,17 @@ class Agent(
     }
 
     /** Queues a message for the administrator. */
-    fun event(code: String, message: String, at: Long = System.currentTimeMillis()) = lock.withLock {
+    fun event(code: String, message: String, at: Long = System.currentTimeMillis(), pairing: Long = pairingGeneration) = lock.withLock {
+        if (pairing != pairingGeneration) return@withLock
         if (events.size >= MAX_EVENTS) events.removeFirst()
         events.addLast(JSONObject().put("at", at).put("code", code).put("message", message))
         saveEvents()
         reportDue = true
         wake.signalAll()
+    }
+
+    fun savePosition(position: Position, pairing: Long) = synchronized(content) {
+        if (pairing == pairingGeneration && active != null) state.position = position
     }
 
     /** Messages often matter most when there is no connection and power fails. */
@@ -397,6 +407,7 @@ class Agent(
         media.retain(emptyList())
         updates?.store?.retain(emptyList())
         lock.withLock {
+            pairingGeneration++
             playback = PlaybackState()
             events.clear()
             saveEvents()

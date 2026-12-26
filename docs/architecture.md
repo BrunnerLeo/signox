@@ -157,9 +157,10 @@ the CMS.
 
 **Changing servers.** Saving a replacement connection must succeed before
 the player discards its old program, sync errors, progress and unsent
-events. A fresh connection
-has neither a token nor a pending offer. If the process ends after saving
-it, startup completes cleanup before the next pairing.
+events. A fresh connection has neither a token nor a pending offer. If the
+process ends after saving it, startup completes cleanup before the next
+pairing. File checks and position saves carry a pairing number so work
+that finishes after a reset cannot update another display's state.
 
 **Playback.** ExoPlayer loops the current playlist and prepares the next clip
 in advance. A `SurfaceView` lets the display show decoded frames directly.
