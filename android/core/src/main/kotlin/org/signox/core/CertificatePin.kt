@@ -18,9 +18,8 @@ fun Throwable.untrustedCertificate(): UntrustedCertificateException? =
     generateSequence(this) { it.cause }.take(10).filterIsInstance<UntrustedCertificateException>().firstOrNull()
 
 /**
- * Accepts certificates that the platform trusts, plus the single certificate
- * whose SHA-256 fingerprint a person confirmed on this device. This makes TLS
- * usable with a self-signed certificate in a local network.
+ * With no pin, use platform trust and name checks. After explicit confirmation
+ * require the current, matching leaf certificate, including on session reuse.
  */
 internal class CertificatePin private constructor(private val pin: String?) {
     private val sockets by lazy {
@@ -32,20 +31,31 @@ internal class CertificatePin private constructor(private val pin: String?) {
         connection.sslSocketFactory = sockets
         connection.setHostnameVerifier { host, session ->
             // The pin identifies the server better than its name would.
-            matches(session.peerCertificates.firstOrNull()) || default.verify(host, session)
+            if (pin == null) default.verify(host, session) else matches(session.peerCertificates.firstOrNull())
         }
     }
 
     private fun matches(certificate: Certificate?) =
         pin != null && certificate != null && fingerprint(certificate) == pin
 
+    // XML network security config cannot express an operator-confirmed,
+    // per-installation fingerprint or report the rejected cert to the setup
+    // screen. TlsTest exercises rejection, explicit approval and pin changes.
+    @Suppress("CustomX509TrustManager")
     private val trust = object : X509TrustManager {
         override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {
-            if (matches(chain.firstOrNull())) return
+            val leaf = chain.firstOrNull() ?: throw CertificateException("The server did not present a certificate")
+            if (pin != null) {
+                if (!matches(leaf)) {
+                    throw UntrustedCertificateException(fingerprint(leaf), CertificateException("The certificate changed"))
+                }
+                leaf.checkValidity()
+                return
+            }
             try {
                 platform.checkServerTrusted(chain, authType)
             } catch (e: CertificateException) {
-                throw UntrustedCertificateException(chain.firstOrNull()?.let(::fingerprint).orEmpty(), e)
+                throw UntrustedCertificateException(fingerprint(leaf), e)
             }
         }
 

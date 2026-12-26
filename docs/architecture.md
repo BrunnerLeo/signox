@@ -104,6 +104,11 @@ binary, with connections that break, without an emulator.
 
 ## Player behaviour
 
+The Android app compiles the Kotlin sources in `core/src/main/kotlin` against
+the platform SDK so app lint checks the same API 26 minimum for every player
+file. The separate JVM module exercises those same sources against a real CMS
+without requiring an emulator.
+
 **Synchronisation.** New content is stored as *pending* next to the *active*
 content. Files are downloaded one after the other into `<sha256>.part`, resumed
 with range requests, hashed while they arrive, flushed and then renamed. Only
@@ -112,7 +117,9 @@ rename. Until then the old content plays, also across restarts. Unused files are
 deleted afterwards, except those still open in the player. Before a replacement
 goes live, reused files are hashed again if their modification time changed or
 the player process has restarted. A short in-memory record of verified files
-avoids reading the entire library on each retry.
+avoids reading the entire library on each retry. A transient read failure
+stops activation and leaves the file in place. Cache cleanup and the final
+download rename run under the same lock on background workers.
 
 This is deliberately all-or-nothing. If one new file cannot be stored, the
 display stays with its old content and reports why.
@@ -130,7 +137,14 @@ an error. If nothing of a playlist is playable, the next lower schedule or the
 default playlist takes over.
 
 **Restart.** The position is stored every 30 seconds and when the app closes.
-After a crash the app asks the system to open it again.
+After a managed crash the app requests a restart with an immutable, one-shot
+alarm targeting its activity. On API 35 and later it explicitly opts in to
+that background launch. Android can still prevent or delay it. For ten
+minutes the player skips files that were on screen at a fatal crash, across
+process restarts. On API 30 and later it also uses Android's last process
+exit report to identify native decoder crashes when the OS recorded the
+media ID. This is best effort. A native crash can bypass the restart alarm,
+and an unrelated crash can temporarily skip a working clip.
 
 **Losing access.** The code `device_revoked` makes the player delete its
 content and credential and show a new pairing code. Other errors, including a

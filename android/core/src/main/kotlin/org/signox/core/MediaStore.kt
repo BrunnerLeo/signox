@@ -26,7 +26,7 @@ class MediaStore(
     private val dir: File,
     /** Space that must stay free for the rest of the system. */
     private val reserveBytes: Long,
-    private val freeBytes: () -> Long = { dir.usableSpace },
+    private val freeBytes: () -> Long,
 ) {
     init {
         dir.mkdirs()
@@ -36,7 +36,7 @@ class MediaStore(
 
     private fun partial(media: Media) = File(dir, media.sha256 + PARTIAL)
 
-    fun has(media: Media): Boolean = file(media).length() == media.size && media.size > 0
+    fun has(media: Media): Boolean = file(media).let { it.isFile && it.length() == media.size && media.size > 0 }
 
     fun missing(manifest: Manifest): List<Media> =
         manifest.media.values.filterNot(::has).distinctBy { it.sha256 }
@@ -115,28 +115,28 @@ class MediaStore(
         }
     }
 
-    /** Checks the content of a stored file and deletes it if it is damaged. */
+    /** Delete only after a completed digest proves corruption. A transient
+     * I/O failure instead aborts this sync and leaves the current file alone. */
+    @Synchronized
     fun verify(media: Media): Boolean {
         val file = file(media)
         if (!file.exists()) return false
         val digest = MessageDigest.getInstance("SHA-256")
         val modified = file.lastModified()
-        val intact = try {
-            digest.update(file, file.length())
-            digest.digest().hex() == media.sha256
-        } catch (_: IOException) {
-            false
-        }
+        checked.remove(media.sha256)
+        digest.update(file, file.length())
+        val intact = digest.digest().hex() == media.sha256
         if (intact) {
             checked[media.sha256] = modified
-        } else {
-            checked.remove(media.sha256)
-            file.delete()
+        } else if (!file.delete() && file.exists()) {
+            throw IOException("Cannot remove damaged file ${media.name}")
         }
         return intact
     }
 
-    /** Deletes everything except the files and partial files of [keep]. */
+    /** Serialized with download, including the final rename. Only called
+     * by worker threads, so changing CMS cannot leave an old transfer behind. */
+    @Synchronized
     fun retain(keep: Collection<Media>) {
         val names = keep.mapTo(HashSet()) { it.sha256 }
         checked.keys.retainAll(names)

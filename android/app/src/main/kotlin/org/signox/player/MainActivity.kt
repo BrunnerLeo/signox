@@ -108,6 +108,7 @@ class MainActivity : Activity() {
         app.agent.stop()
         playback?.release()
         playback = null
+        app.recovery.playing(null)
     }
 
     override fun onWindowFocusChanged(focused: Boolean) {
@@ -154,7 +155,8 @@ class MainActivity : Activity() {
             failures.clear()
             failuresSince = uptime
         }
-        val next = manifest?.select(now, app.store, failures.filterValues { it >= MAX_FAILURES }.keys)
+        val skipped = failures.filterValues { it >= MAX_FAILURES }.keys + app.recovery.skipped(now)
+        val next = manifest?.select(now, app.store, skipped)
         if (manifest != null) {
             playback.setRotation(manifest.rotation)
             playback.setVolume(manifest.volume)
@@ -163,11 +165,13 @@ class MainActivity : Activity() {
         selection = next
         if (next == null || next.clips.isEmpty()) {
             if (old == null || old.clips.isNotEmpty()) playback.stop()
+            app.recovery.playing(null)
             app.agent.inUse = emptyList()
         } else if (old == null || old.key != next.key || old.playlistId != next.playlistId) {
             val (index, position) = startOf(next, first = old == null)
             // Files of both lists may be open during the change.
             app.agent.inUse = (old?.clips.orEmpty() + next.clips).map(Clip::media)
+            app.recovery.playing(next.clips[index].media)
             playback.play(next.clips, index, position)
         } else {
             app.agent.inUse = next.clips.map(Clip::media)
@@ -214,7 +218,10 @@ class MainActivity : Activity() {
         app.agent.playbackChanged(PlaybackState(state, s?.playlistId, s?.scheduleId, playback?.current?.media?.id))
     }
 
-    private fun clipStarted(@Suppress("UNUSED_PARAMETER") clip: Clip) = report()
+    private fun clipStarted(clip: Clip) {
+        app.recovery.playing(clip.media)
+        report()
+    }
 
     private fun clipFailed(clip: Clip, reason: String) {
         val playlist = selection?.playlistId

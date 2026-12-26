@@ -185,7 +185,13 @@ class Agent(
      * again; returns false in that case and true if the copy is intact.
      */
     fun checkFile(file: Media): Boolean {
-        val intact = media.verify(file)
+        val intact = try {
+            media.verify(file)
+        } catch (_: IOException) {
+            // Count this as a playback failure and apply the normal retry
+            // limit. Trying again forever could conceal other usable clips.
+            media.has(file)
+        }
         if (!intact) wake()
         return intact
     }
@@ -351,7 +357,7 @@ class Agent(
         }
         session.check()
         val target = pending ?: active ?: return
-        clean()
+        clean(session)
         if (target === pending) {
             for (file in target.media.values) {
                 session.check()
@@ -369,7 +375,7 @@ class Agent(
             }
             listener.onContent()
             // The next round can wait long for news; do not keep old files until then.
-            clean()
+            clean(session)
         }
         if (media.missing(target).isEmpty()) session.set(SyncState())
         // Last, because the content matters more than a newer app.
@@ -430,7 +436,8 @@ class Agent(
         return offer.takeIf { it.sha256 != installed && it.sha256 != state.triedApp }
     }
 
-    private fun clean() {
+    private fun clean(session: Session) = synchronized(content) {
+        session.check()
         media.retain(active?.media?.values.orEmpty() + pending?.media?.values.orEmpty() + inUse)
     }
 
@@ -444,6 +451,7 @@ class Agent(
             val needed = media.remainingBytes(file)
             try {
                 media.download(file) { offset, consume ->
+                    session.check()
                     client.download(token, file.id, offset) { start, input -> consume(start, input.guarded(session)) }
                 }
                 remaining -= needed

@@ -121,6 +121,11 @@ trust it. Compare it with:
 openssl x509 -in tls/cert.pem -noout -fingerprint -sha256
 ```
 
+Once confirmed, a display requires that exact, unexpired certificate.
+Replacing it requires reconnecting the display and confirming the new
+fingerprint. For unattended certificate renewal use a certificate trusted
+by the device and a matching host name from the first connection.
+
 **Reverse proxy.** Set `SIGNOX_BIND=127.0.0.1`, `SIGNOX_SECURE_COOKIES=true`
 and `SIGNOX_TRUST_PROXY=true`. The proxy has to set `X-Forwarded-For`, allow
 large request bodies and wait at least 60 seconds for responses, because

@@ -11,6 +11,12 @@ val signing = rootDir.resolve("keystore.properties").takeIf { it.exists() }
 android {
     namespace = "org.signox.player"
     compileSdk = 36
+    // Compile the shared sources against android.jar here, so NewApi and
+    // platform org.json checks apply to offline sync as well as the UI.
+    // :core still compiles and tests the same sources on a plain JVM.
+    sourceSets.named("main") {
+        kotlin.directories.add("../core/src/main/kotlin")
+    }
 
     defaultConfig {
         applicationId = "org.signox.player"
@@ -47,6 +53,7 @@ android {
         unitTests {
             isIncludeAndroidResources = true
             all {
+                it.inputs.dir(rootDir.parentFile.resolve("testdata"))
                 it.environment("SIGNOX_TESTDATA", rootDir.parentFile.resolve("testdata").path)
                 it.testLogging {
                     events("passed", "failed", "skipped")
@@ -63,7 +70,6 @@ android {
 }
 
 dependencies {
-    implementation(project(":core"))
     implementation("androidx.media3:media3-exoplayer:1.11.2")
     constraints {
         implementation("com.google.guava:guava:33.8.0-android") {

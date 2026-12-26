@@ -101,6 +101,48 @@ class StoresTest {
     }
 
     @Test
+    fun `an unreadable path is not mistaken for proven file corruption`() {
+        val path = store.file(media)
+        // Opening a directory as a regular stream reliably fails even as root.
+        assertTrue(path.mkdir())
+        assertThrows(IOException::class.java) { store.verify(media) }
+        assertTrue(path.isDirectory)
+        assertFalse(store.has(media))
+    }
+
+    @Test
+    fun `forgetting content during a download leaves no file behind`() {
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val resume = java.util.concurrent.CountDownLatch(1)
+        val started = java.util.concurrent.CountDownLatch(1)
+        val transfer = java.util.concurrent.FutureTask {
+            store.download(media) { _, accept ->
+                entered.countDown()
+                assertTrue(resume.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                accept(0L, ByteArrayInputStream(data))
+            }
+        }
+        Thread(transfer).start()
+        assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS))
+        val cleanup = java.util.concurrent.FutureTask {
+            started.countDown()
+            store.retain(emptyList())
+        }
+        Thread(cleanup).start()
+        assertTrue(started.await(5, java.util.concurrent.TimeUnit.SECONDS))
+        // A cleanup must either wait for or invalidate the in-flight write.
+        try {
+            cleanup.get(100, java.util.concurrent.TimeUnit.MILLISECONDS)
+        } catch (_: java.util.concurrent.TimeoutException) {
+            // Cleanup correctly waits for the transfer to finish first.
+        }
+        resume.countDown()
+        transfer.get(5, java.util.concurrent.TimeUnit.SECONDS)
+        cleanup.get(5, java.util.concurrent.TimeUnit.SECONDS)
+        assertTrue(dir.list()!!.isEmpty())
+    }
+
+    @Test
     fun `verification deletes damaged files`() {
         store.download(media, source(data))
         assertTrue(store.verify(media))

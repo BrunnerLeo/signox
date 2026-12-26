@@ -35,7 +35,7 @@ import org.signox.core.Position
  * there, so these tests cover everything around it; images are really decoded.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28, 34])
+@Config(sdk = [26, 28, 34, 35, 36])
 class MainActivityTest {
     private val app get() = RuntimeEnvironment.getApplication() as SignoxApp
     private lateinit var controller: ActivityController<MainActivity>
@@ -123,6 +123,59 @@ class MainActivityTest {
         assertEquals(90f, stage.rotation)
         assertNotEquals(root.width, root.height)
         assertEquals(root.height to root.width, stage.layoutParams.width to stage.layoutParams.height)
+    }
+
+    @Test
+    fun `a crash marker skips the affected file and the rest of the playlist still plays`() {
+        store("poster.png", "poster.jpg")
+        val hash = app.agent.active!!.media.getValue(1).sha256
+        val marker = File(app.noBackupFilesDir, "crash.txt")
+        marker.writeText("${System.currentTimeMillis()}\nFailed during image decoding\n$hash")
+        app.onCreate()
+        launch()
+        assertEquals(listOf("poster.jpg"), app.agent.inUse.map { it.name })
+        assertFalse(marker.exists())
+        assertTrue(app.state.events.any { it.getString("code") == "crash" && hash !in it.getString("message") })
+        await("the next image appears") { visible(R.id.image) }
+    }
+
+    @Test
+    fun `crash restarts can only open this player once`() {
+        val restart = app.recovery.restart()
+        val shadow = shadowOf(restart)
+        assertEquals(MainActivity::class.java.name, shadow.savedIntent.component!!.className)
+        val flags = android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_ONE_SHOT
+        assertEquals(flags, shadow.flags and flags)
+        if (android.os.Build.VERSION.SDK_INT >= 35) assertTrue(shadow.options != null)
+    }
+
+    @Test
+    fun `multiple crashed files are temporarily skipped and clean stops are safe`() {
+        store("poster.png", "poster.jpg")
+        val media = app.agent.active!!.media.values
+        for (file in media) {
+            app.recovery.playing(file)
+            app.recovery.record(IllegalStateException("test"))
+            app.onCreate()
+        }
+        val now = System.currentTimeMillis()
+        assertEquals(media.map { it.sha256 }.toSet(), app.recovery.skipped(now))
+        assertTrue(app.recovery.skipped(now + 600_000).isEmpty())
+        app.recovery.playing(null)
+        app.recovery.record(IllegalStateException("after playback stopped"))
+        app.recovery.recover(app.agent, now + 600_000)
+        assertTrue(app.recovery.skipped(now + 600_000).isEmpty())
+    }
+
+    @Test
+    fun `a stale crash marker does not suppress working files`() {
+        store("poster.png")
+        val hash = app.agent.active!!.media.getValue(1).sha256
+        val marker = File(app.noBackupFilesDir, "crash.txt")
+        marker.writeText("${System.currentTimeMillis() - 3_600_000}\nOld failure\n$hash")
+        app.onCreate()
+        launch()
+        assertEquals(listOf("poster.png"), app.agent.inUse.map { it.name })
     }
 
     @Test
