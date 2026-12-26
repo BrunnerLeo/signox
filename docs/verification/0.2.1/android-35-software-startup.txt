@@ -1,0 +1,9 @@
+Android 15 phone, API 35, ARM64, software graphics, 26 December 2026
+Pre-test boot check, no player test or APK installation started in this run.
+The emulator was stopped with a System UI dialog covering the launcher.
+
+emuglConfig_init: vulkan_mode_selected:lavapipe gles_mode_selected:swangle
+Boot completed in 152942 ms
+
+mCurrentFocus=Window{ Application Not Responding: com.android.systemui}
+  mFocusedApp=ActivityRecord{ com.android.launcher3/.uioverrides.QuickstepLauncher t63}

@@ -43,6 +43,35 @@ To repeat the CMS measurements, allow at least 3 GiB of free space and run
 repository root. The script starts its own temporary server.
 The [review](review-0.2.1.md) includes artifact sizes and test conditions.
 
+### Player measurements
+
+The [device test](installation.md#check-a-deployment) waited for the player
+to report the test video, allowed ten seconds for startup, then measured
+one minute of an eight-second, 1080p H.264 High Profile video at 30 fps
+alternating with a two-second 4K poster. It read CPU ticks from the app
+process and sampled Android memory counters every 15 seconds. The
+process ID stayed the same throughout each sample. PSS apportions shared
+pages among processes. RSS counts shared pages in full.
+
+| Emulator and log | Highest PSS | Highest RSS | CPU as a share of one emulated core |
+| --- | ---: | ---: | ---: |
+| [TV, Android 14 (API 34)](verification/0.2.1/android-34-tv.txt) | 52 MiB | 173 MiB | 10.1% |
+| [Phone, Android 15 (API 35)](verification/0.2.1/android-35-phone.txt) | 48 MiB | 180 MiB | 11.4% |
+| [TV, Android 16 (API 36)](verification/0.2.1/android-36-tv.txt) | 50 MiB | 186 MiB | 11.3% |
+
+Each test used a separate ARM64 Android emulator on the same Mac. The three
+measured emulators used two virtual CPUs each. Tests ran one at a time
+at reduced scheduling priority while other work was active.
+The percentages describe the guest app process. They exclude work performed
+by the host renderer, system media processes and other services. Treat them
+as short samples under load. They do not predict resource needs on a TV.
+Android 8 ran the functional tests with a 48-megapixel image without the
+one-minute resource sample.
+
+For each run, the [verification report](../BENCHMARK_REPORT.md) lists the
+screen checks and links to the original measurements. Testing a real device
+erases its existing Signox data and restarts it. Use a disposable device.
+
 ## Signox 0.2.0 performance
 
 Measured on 26 December 2026 on an Apple M2 with 8 CPU cores and 24 GiB of

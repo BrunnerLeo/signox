@@ -1,4 +1,135 @@
-# Signox 0.2.0 verification report
+# Signox verification report
+
+## 0.2.1 candidate
+
+**Build 4 · Signed locally · [Candidate notes and SHA-256](docs/release-0.2.1.md)**
+
+The latest published release remains [0.2.0](https://github.com/BrunnerLeo/signox/releases/tag/v0.2.0).
+The candidate uses the same signing certificate and database schema.
+The review and primary verification window ran from 11:56 to 18:18 UTC
+on 26 December 2026. The elapsed time includes parallel jobs and waits
+for the test machine. This report brings the repository to 133 commits,
+64 in this review cycle. Use `git rev-list --count HEAD` at this revision.
+
+### What changed
+
+Signox runs as one Rust service with SQLite and a TypeScript dashboard.
+The Kotlin player uses Media3 and keeps a local schedule and verified cache.
+The patch addresses restore interruptions, damaged or missing files,
+concurrent edits, polling and accessibility. Scheduling covers skipped
+weekly windows at clock changes. The player keeps working content on
+failed downloads and failed server changes, handles interrupted updates,
+and waits for the video surface before preparing playback.
+
+The [engineering review](docs/review-0.2.1.md) connects findings to tests.
+It includes the earlier Android 15 black frames, a controlled comparison
+and a separate run where Android System UI obscured the screen. The
+[architecture](docs/architecture.md) and [API](docs/api.md) describe the
+current design and compatibility rules.
+
+### Automated results and builds
+
+- Rust passed 89 tests in the default suite and the optional FFmpeg case
+  in a separate run. Rust and Kotlin share 627 schedule cases.
+- The production dashboard built and passed 22 unit tests and six Chromium
+  scenarios. An accessibility scan found no violations in 12 views.
+- Gradle passed 46 JVM tests, 98 Robolectric cases and release lint.
+  The packaged debug APK measured 3,929,393 bytes. The release APK measured
+  620,343 bytes. The isolated package build reproduced its SHA-256.
+- The native deployment test passed all 15 checks. [Linux CI](https://github.com/BrunnerLeo/signox/actions/runs/51967396040)
+  passed the native and Docker tests, including host-mounted backups, restore
+  and conversion with FFmpeg. Both jobs had zero annotations.
+- [Two CMS runs](docs/performance.md#021-candidate) measured 1.02 and
+  1.03 seconds of server CPU time for 1 GiB uploads. Peak sampled upload
+  RSS was 27.1 and 27.0 MiB. Measurements used loopback on an Apple M2.
+
+### Signed APK on Android
+
+**All 225 checks passed** in the four runs below. Each emulator used host
+graphics. Each player reported the expected SHA-256 for build 4. None of
+the 1,137 screen captures in 48 playback intervals showed black output.
+Capture rates varied from 0.93 to 5.28 samples per second. Sampling can
+miss brief interruptions.
+
+| Emulator and log | Checks passed | Black samples / total | After crash | After boot | After reconnect |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [Phone, Android 8 (API 26)](docs/verification/0.2.1/android-26-phone.txt) | 52 | 0 / 502 | 39.5 s | 4.2 s | 9.8 s |
+| [TV, Android 14 (API 34)](docs/verification/0.2.1/android-34-tv.txt) | 59 | 0 / 219 | 55.0 s | 13.4 s | 4.7 s |
+| [Phone, Android 15 (API 35)](docs/verification/0.2.1/android-35-phone.txt) | 55 | 0 / 235 | 54.9 s | 21.7 s | 6.8 s |
+| [TV, Android 16 (API 36)](docs/verification/0.2.1/android-36-tv.txt) | 59 | 0 / 181 | 56.1 s | 26.2 s | 5.6 s |
+
+The three time columns are elapsed times to visible playback after the
+process stopped, after Android declared itself ready and after the CMS
+changed the playlist following reconnection. These are individual runs.
+New launches may take longer or require user action.
+
+Each test paired version 0.2.0 with a private release CMS and assigned two
+videos. The phones upgraded with the CMS offline. The TV tests installed
+the pilot offer from the CMS and promoted the same APK. They then stopped
+the CMS before restarting the app to verify that both cached videos
+survived. The test pre-granted display and installation permissions as
+needed and accepted any installer prompt on the test device.
+
+Tests covered a cold start with a poster first, rotation, a damaged clip,
+a real schedule ending offline, two forced restarts, a deliberate crash and
+an offline reboot. Each display received a new playlist after reconnection,
+reported one deliberate crash and returned to pairing after revocation.
+
+[One-minute player measurements](docs/performance.md#player-measurements)
+recorded 48–52 MiB peak PSS, 173–186 MiB peak RSS and 10.1–11.4% of one
+emulated core on Android 14 through 16.
+The [failed runs and investigation](docs/review-0.2.1.md#playback-investigations)
+are recorded separately. One Android 15 run on this APK had four screen
+checks obscured by a System UI dialog. A repeat on the same APK passed with
+the original timeouts.
+
+An additional [software graphics startup](docs/verification/0.2.1/android-35-software-startup.txt)
+showed the same system dialog over the Android launcher. The player test
+could not start in that attempt. It contributed no playback measurements.
+
+### Deployment
+
+1. Follow the [installation guide](docs/installation.md) for a new server. For an
+   upgrade, make and verify a backup using the current release and retain the
+   matching restore tools. Keep the existing data volume.
+2. Run `docker compose up -d --build` from the reviewed checkout. Check
+   container health, sign in, and verify a paired display and its schedule.
+   Configure HTTPS before exposing credentials or media on an untrusted
+   network.
+3. Check the [APK identity and digest](docs/release-0.2.1.md#signed-android-application).
+   Use the pilot offer on one display, watch full loops online and offline
+   and test a reboot before promoting. Withdrawing an offer does not undo
+   an installation already accepted by Android.
+4. To roll back the CMS, stop it and restore the pre-upgrade backup with the
+   matching earlier version. Keep backups, the signing key, alert credentials
+   and any local configuration files private.
+
+### Known limits and remaining checks
+
+- No physical phone or TV was tested. Validate decoder support, startup
+  policies, installer confirmation, extended playback, heat, power loss and
+  unattended recovery on the intended hardware. Android can delay or block
+  background launches. A crash can interrupt playback for about a minute.
+- Linux arm64 containers, a live external alert destination, multi-day
+  operation, and load at production fleet scale remain unverified. Local
+  HTTPS and webhook tests used controlled endpoints.
+- All administrators have full rights. Signox accepts any nonempty
+  password and has no second factor. Use long unique passwords, limit
+  administrator access and protect host logs and snapshots.
+  The recent activity list holds 500 entries and provides no tamper protection.
+  Restrict webhook destinations and trusted proxies. Enable server-side
+  conversion only when needed.
+- Clear browser caches on shared workstations when upgrading from 0.2.0.
+  Old cached responses can survive until their original expiry. The new
+  headers apply when clients retrieve updated responses.
+- These tests cover the workflows and failure cases described here. They
+  do not certify every codec, device, network or time-zone database version.
+  Review [security limitations](docs/security.md) and [architecture](docs/architecture.md)
+  before deployment.
+
+---
+
+## 0.2.0 published release
 
 **26 December 2026** · [Release](https://github.com/BrunnerLeo/signox/releases/tag/v0.2.0)
 · [Reproduction commands](AGENTS.md) · [Earlier 0.1.0 report](docs/benchmark-report.md)
@@ -9,7 +140,7 @@ verification window lasted roughly 50 minutes, starting at 10:05 UTC on
 26 December. It excludes the original development work, the final CI wait
 and publication. Concurrent jobs make it unsuitable as a measure of labour.
 
-## What works
+### What works
 
 - The Rust CMS serves the TypeScript dashboard, media and APIs from one
   process. SQLite stores accounts, revocable credentials, playlist order,
@@ -31,7 +162,7 @@ and publication. Concurrent jobs make it unsuitable as a measure of labour.
   first-password file and an optional FFmpeg image. The CMS can rotate and
   verify backups and restore a validated snapshot while stopped.
 
-## Review findings and fixes
+### Review findings and fixes
 
 | Finding | Change and regression coverage |
 | --- | --- |
@@ -46,7 +177,7 @@ and publication. Concurrent jobs make it unsuitable as a measure of labour.
 | Parallel benchmark workers could fail without failing the run | Collect every result. An injected disconnect now aborts measurement before reporting throughput. |
 | The rate-limit test intermittently received 401 after the 12-second refill interval | Exercise six simultaneous logins and check exactly one 429 response. The production rate limit is unchanged. |
 
-## Executed tests
+### Executed tests
 
 | Check | Result |
 | --- | --- |
@@ -59,7 +190,7 @@ and publication. Concurrent jobs make it unsuitable as a measure of labour.
 | Linux deployment | [GitHub Actions](https://github.com/BrunnerLeo/signox/actions/runs/51937022568) exercised the minimal and FFmpeg builds. Docker was unavailable on the macOS host. |
 | Other checks | Rust formatting and Clippy with warnings denied, generated license texts, injected benchmark failure and package checks passed. npm audit reported zero known web dependency vulnerabilities at test time. |
 
-### Playback on Android TV 14
+#### Playback on Android TV 14
 
 A dedicated ARM64 emulator ran against disposable CMS instances. The device
 test checks screen pixels, API status and version codes. Its three runs
@@ -89,7 +220,7 @@ append `--upgrade-from /path/to/older-signed.apk`.
 python3 scripts/device-test.py SERIAL --apk signox-player-0.2.0-release.apk --offline-schedule
 ```
 
-## Builds and resource use
+### Builds and resource use
 
 | Artifact | Result |
 | --- | --- |
@@ -111,7 +242,7 @@ a one-minute 1080p sample. See the [method and limits](docs/performance.md)
 and [run 1](docs/verification/0.2.0/cms-run-1.txt) and
 [run 2](docs/verification/0.2.0/cms-run-2.txt) for the raw server results.
 
-## Deployment and rollback
+### Deployment and rollback
 
 1. Check out `v0.2.0`. Back up existing installations before migration to
    schema 4. Verify the backup and retain it off-host.
@@ -125,7 +256,7 @@ and [run 1](docs/verification/0.2.0/cms-run-1.txt) and
    the matching earlier version. Stopping an APK offer cannot uninstall an
    update already installed by Android.
 
-## Known issues and remaining production checks
+### Known issues and remaining production checks
 
 - No physical TV or phone was tested. Validate hardware decoding, device
   storage, boot and launcher policies, confirmation prompts, heat, dropped
