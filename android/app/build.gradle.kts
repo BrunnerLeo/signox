@@ -5,7 +5,9 @@ plugins {
 }
 
 /** Signing data comes from a file outside version control, if present. */
-val signing = rootDir.resolve("keystore.properties").takeIf { it.exists() }
+val signingFile = rootDir.resolve(providers.environmentVariable("SIGNOX_SIGNING_PROPERTIES")
+    .getOrElse("keystore.properties")).absoluteFile
+val signing = signingFile.takeIf { it.exists() }
     ?.let { file -> Properties().apply { file.inputStream().use(::load) } }
 
 android {
@@ -28,7 +30,7 @@ android {
     }
     signingConfigs {
         if (signing != null) create("release") {
-            storeFile = rootDir.resolve(signing.getProperty("storeFile"))
+            storeFile = signingFile.parentFile.resolve(signing.getProperty("storeFile"))
             storePassword = signing.getProperty("storePassword")
             keyAlias = signing.getProperty("keyAlias")
             keyPassword = signing.getProperty("keyPassword")

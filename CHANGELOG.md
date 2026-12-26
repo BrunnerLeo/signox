@@ -3,6 +3,17 @@
 This project follows [Semantic Versioning](https://semver.org). The device API
 stays compatible with players that are already installed.
 
+## [0.2.1](docs/release-0.2.1.md) – Unreleased
+
+- Protect cached playback across failed reads, interrupted upgrades and fatal
+  clips. Retain the pairing code through temporary network failures.
+- Validate media structure and archives, recover interrupted restores and
+  limit backup rotation to verified snapshots.
+- Batch the wall's schedule previews, preserve concurrent schedule edits,
+  and keep actionable dashboard errors visible.
+- Verify compatibility with original players, migrations and schedule
+  transitions. Rebuild and check signed packages against release metadata.
+
 ## [0.2.0](docs/release-0.2.0.md) – 2026-12-26
 
 ### Added

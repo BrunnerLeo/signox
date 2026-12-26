@@ -41,8 +41,9 @@ The default suite uses a stand-in so contributors can work without ffmpeg.
 - One topic per pull request, with commits in the style of
   [Conventional Commits](https://www.conventionalcommits.org).
 - A bug fix comes with a test that fails without it.
-- After changing dependencies, run `python3 scripts/licenses.py`. Only licences
-  that are compatible with MIT are possible.
+- After changing dependencies, run `python3 scripts/licenses.py` with the SDK
+  and JDK configured. Review new licence expressions, Android modules and
+  copyright notices in `scripts/license_policy.py` before distribution.
 - Your contribution is published under the [MIT license](LICENSE).
 
 Be kind and stay on the subject. Maintainers may remove insulting or
@@ -65,9 +66,14 @@ discriminating contributions and exclude their authors.
    python3 scripts/device-test.py <serial> --upgrade-from <previous-release.apk> --offline-schedule
    ```
 
-5. From a clean checkout with fresh builds, run
-   `SIGNOX_PREVIOUS_APK=path/to/previous.apk scripts/package.sh`. This checks
-   that the signing certificate is unchanged and the version code increased.
+5. From a clean checkout run
+   `SIGNOX_PREVIOUS_APK=path/to/previous.apk scripts/package.sh`. It builds the
+   tracked source archive in a fresh directory, reads the signing properties
+   from the original Android directory and checks dependency notices. Use
+   `SIGNOX_SIGNING_PROPERTIES` for an external file. A relative keystore path
+   is resolved beside that file. Keep the table in the release notes current
+   with the version, code, byte count, APK hash and certificate digest.
+   The build fails on stale notes, a changed certificate or a reused code.
    For a new installation lineage only, use `SIGNOX_FIRST_RELEASE=1` instead.
    Existing players need the original signing key and a higher version code.
    Put
