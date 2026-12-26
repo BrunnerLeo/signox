@@ -33,6 +33,7 @@ struct Preview {
 
 #[derive(Serialize)]
 pub struct Device {
+    revision: String,
     id: i64,
     name: String,
     model: String,
@@ -62,7 +63,8 @@ const SELECT: &str =
     rotation, volume, clock_skew_ms, status FROM devices";
 
 fn from_row(r: &Row) -> rusqlite::Result<Device> {
-    Ok(Device {
+    let mut device = Device {
+        revision: String::new(),
         id: r.get(0)?,
         name: r.get(1)?,
         model: r.get(2)?,
@@ -81,7 +83,16 @@ fn from_row(r: &Row) -> rusqlite::Result<Device> {
         in_sync: false,
         expected_playlist_id: None,
         expected_schedule_id: None,
-    })
+    };
+    device.revision = crate::util::edit_revision(&(
+        device.id,
+        &device.name,
+        &device.timezone,
+        device.default_playlist_id,
+        device.rotation,
+        device.volume,
+    ))?;
+    Ok(device)
 }
 
 /// Adds everything that is derived rather than stored.
@@ -121,13 +132,15 @@ fn complete(app: &App, conn: &Connection, mut device: Device) -> ApiResult<Devic
     Ok(device)
 }
 
-fn find(app: &App, conn: &Connection, id: i64) -> ApiResult<Device> {
-    let device = conn
-        .prepare_cached(&format!("{SELECT} WHERE id = ?1"))?
+fn stored(conn: &Connection, id: i64) -> ApiResult<Device> {
+    conn.prepare_cached(&format!("{SELECT} WHERE id = ?1"))?
         .query_row([id], from_row)
         .optional()?
-        .ok_or_else(|| ApiError::not_found("display"))?;
-    complete(app, conn, device)
+        .ok_or_else(|| ApiError::not_found("display"))
+}
+
+fn find(app: &App, conn: &Connection, id: i64) -> ApiResult<Device> {
+    complete(app, conn, stored(conn, id)?)
 }
 
 pub async fn list(State(app): State<Ctx>, _: Admin) -> ApiResult<Json<Vec<Device>>> {
@@ -227,6 +240,7 @@ pub async fn pair(
 
 #[derive(Deserialize)]
 pub struct DeviceInput {
+    revision: Option<String>,
     name: String,
     timezone: Option<String>,
     default_playlist_id: Option<i64>,
@@ -260,14 +274,19 @@ pub async fn update(
     let device = app
         .db
         .change(admin, "Updated display", Some(id), move |c| {
-            if let Some(playlist) = input.default_playlist_id {
-                playlists::require(c, "default_playlist_id", playlist)?;
+            let tx = c.transaction()?;
+            if let Some(expected) = &input.revision {
+                crate::util::check_revision(expected, &stored(&tx, id)?.revision)?;
             }
-            c.execute(
+            if let Some(playlist) = input.default_playlist_id {
+                playlists::require(&tx, "default_playlist_id", playlist)?;
+            }
+            tx.execute(
                 "UPDATE devices SET name = ?2, timezone = ?3, default_playlist_id = ?4, rotation = ?5, volume = ?6
                  WHERE id = ?1",
                 params![id, name, input.timezone, input.default_playlist_id, input.rotation, input.volume],
             )?;
+            tx.commit()?;
             find(&state, c, id)
         })
         .await?;

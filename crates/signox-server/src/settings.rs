@@ -50,8 +50,23 @@ pub fn check_timezone(name: &str) -> ApiResult<()> {
         .ok_or_else(|| ApiError::invalid("timezone", "Choose a timezone such as Europe/Berlin."))
 }
 
-pub async fn show(State(app): State<Ctx>, _: Admin) -> ApiResult<Json<Settings>> {
-    app.db.call(|c| Ok(Json(load(c)?))).await
+#[derive(Serialize)]
+pub struct EditableSettings {
+    revision: String,
+    #[serde(flatten)]
+    settings: Settings,
+}
+
+fn editable(conn: &Connection) -> ApiResult<EditableSettings> {
+    let settings = load(conn)?;
+    Ok(EditableSettings {
+        revision: crate::util::edit_revision(&settings)?,
+        settings,
+    })
+}
+
+pub async fn show(State(app): State<Ctx>, _: Admin) -> ApiResult<Json<EditableSettings>> {
+    app.db.call(|c| Ok(Json(editable(c)?))).await
 }
 
 /// What `PUT /api/settings` takes: every field is optional, and one that is
@@ -59,6 +74,7 @@ pub async fn show(State(app): State<Ctx>, _: Admin) -> ApiResult<Json<Settings>>
 /// like the scripts written before alerts and the PIN existed, removes none.
 #[derive(Debug, Deserialize)]
 pub struct Change {
+    revision: Option<String>,
     timezone: Option<String>,
     #[serde(default, deserialize_with = "given")]
     default_playlist_id: Option<Option<i64>>,
@@ -80,12 +96,15 @@ pub async fn update(
     State(app): State<Ctx>,
     admin: Admin,
     Input(change): Input<Change>,
-) -> ApiResult<Json<Settings>> {
+) -> ApiResult<Json<EditableSettings>> {
     let saved = app
         .db
         .change(admin, "Updated settings", None, move |conn| {
             let tx = conn.transaction()?;
             let mut new = load(&tx)?;
+            if let Some(expected) = &change.revision {
+                crate::util::check_revision(expected, &crate::util::edit_revision(&new)?)?;
+            }
             if let Some(timezone) = change.timezone {
                 new.timezone = timezone;
             }
@@ -151,7 +170,7 @@ pub async fn update(
                 }
             }
             tx.commit()?;
-            Ok(load(conn)?)
+            editable(conn)
         })
         .await?;
     app.changed();

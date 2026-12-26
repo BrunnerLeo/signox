@@ -13,6 +13,8 @@ use crate::{
 
 #[derive(Serialize)]
 pub struct Schedule {
+    #[serde(skip_serializing_if = "String::is_empty")]
+    revision: String,
     id: i64,
     name: String,
     playlist_id: i64,
@@ -25,8 +27,8 @@ pub struct Schedule {
 }
 
 const SELECT: &str = "SELECT id, name, playlist_id, priority, enabled, all_devices, rule,
-    (SELECT json_group_array(device_id) FROM schedule_devices WHERE schedule_id = schedules.id),
-    (SELECT json_group_array(group_id) FROM schedule_groups WHERE schedule_id = schedules.id) FROM schedules";
+    (SELECT json_group_array(device_id ORDER BY device_id) FROM schedule_devices WHERE schedule_id = schedules.id),
+    (SELECT json_group_array(group_id ORDER BY group_id) FROM schedule_groups WHERE schedule_id = schedules.id) FROM schedules";
 
 /// Whether schedule `s` applies to the display `?1`: to all, to it by name, or
 /// to one of its groups.
@@ -47,7 +49,8 @@ pub fn disable_without_target(tx: &Transaction) -> rusqlite::Result<usize> {
 }
 
 fn from_row(r: &Row) -> rusqlite::Result<Schedule> {
-    Ok(Schedule {
+    let mut schedule = Schedule {
+        revision: String::new(),
         id: r.get(0)?,
         name: r.get(1)?,
         playlist_id: r.get(2)?,
@@ -57,7 +60,9 @@ fn from_row(r: &Row) -> rusqlite::Result<Schedule> {
         rule: parse_rule(6, &r.get::<_, String>(6)?)?,
         device_ids: serde_json::from_str(&r.get::<_, String>(7)?).unwrap_or_default(),
         group_ids: serde_json::from_str(&r.get::<_, String>(8)?).unwrap_or_default(),
-    })
+    };
+    schedule.revision = crate::util::edit_revision(&schedule)?;
+    Ok(schedule)
 }
 
 pub fn parse_rule(column: usize, json: &str) -> rusqlite::Result<Rule> {
@@ -86,6 +91,7 @@ pub async fn list(State(app): State<Ctx>, _: Admin) -> ApiResult<Json<Vec<Schedu
 
 #[derive(Deserialize)]
 pub struct ScheduleInput {
+    revision: Option<String>,
     name: String,
     playlist_id: i64,
     priority: i64,
@@ -100,6 +106,9 @@ pub struct ScheduleInput {
 
 impl ScheduleInput {
     fn save(&self, tx: &Transaction, id: Option<i64>) -> ApiResult<i64> {
+        if let (Some(id), Some(expected)) = (id, &self.revision) {
+            crate::util::check_revision(expected, &find(tx, id)?.revision)?;
+        }
         let name = clean_label(&self.name, 100)
             .ok_or_else(|| ApiError::invalid("name", "Enter a name of up to 100 characters."))?;
         if !(0..=100).contains(&self.priority) {
@@ -228,7 +237,7 @@ pub async fn set_enabled(
     let updated = app
         .db
         .change(admin, "Updated schedule", Some(id), move |c| {
-            let mut current = find(c, id)?;
+            let current = find(c, id)?;
             if input.enabled
                 && !current.all_devices
                 && current.device_ids.is_empty()
@@ -243,8 +252,7 @@ pub async fn set_enabled(
                 "UPDATE schedules SET enabled = ?1 WHERE id = ?2",
                 params![input.enabled, id],
             )?;
-            current.enabled = input.enabled;
-            Ok(Json(current))
+            Ok(Json(find(c, id)?))
         })
         .await?;
     app.changed();

@@ -57,7 +57,7 @@ function GroupForm({ group, devices, onClose, onSaved }: FormProps) {
   const [chosen, setChosen] = useState(group?.device_ids ?? []);
   const [deleting, setDeleting] = useState(false);
   const form = useSubmit(async () => {
-    await api.saveGroup(group?.id ?? null, { name, device_ids: chosen });
+    await api.saveGroup(group?.id ?? null, { name, device_ids: chosen, revision: group?.revision });
     toast("Group saved. Its displays are updating.");
     await onSaved();
   });

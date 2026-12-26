@@ -15,21 +15,26 @@ use crate::{
 
 #[derive(Serialize)]
 pub struct Group {
+    #[serde(skip_serializing_if = "String::is_empty")]
+    revision: String,
     id: i64,
     name: String,
     device_ids: Vec<i64>,
 }
 
 const SELECT: &str = "SELECT id, name,
-    (SELECT json_group_array(device_id) FROM device_group_members WHERE group_id = device_groups.id)
+    (SELECT json_group_array(device_id ORDER BY device_id) FROM device_group_members WHERE group_id = device_groups.id)
     FROM device_groups";
 
 fn from_row(r: &Row) -> rusqlite::Result<Group> {
-    Ok(Group {
+    let mut group = Group {
+        revision: String::new(),
         id: r.get(0)?,
         name: r.get(1)?,
         device_ids: serde_json::from_str(&r.get::<_, String>(2)?).unwrap_or_default(),
-    })
+    };
+    group.revision = crate::util::edit_revision(&group)?;
+    Ok(group)
 }
 
 fn find(conn: &Connection, id: i64) -> ApiResult<Group> {
@@ -52,6 +57,7 @@ pub async fn list(State(app): State<Ctx>, _: Admin) -> ApiResult<Json<Vec<Group>
 
 #[derive(Deserialize)]
 pub struct GroupInput {
+    revision: Option<String>,
     name: String,
     #[serde(default)]
     device_ids: Vec<i64>,
@@ -75,6 +81,9 @@ impl GroupInput {
                 tx.last_insert_rowid()
             }
             Some(id) => {
+                if let Some(expected) = &self.revision {
+                    crate::util::check_revision(expected, &find(tx, id)?.revision)?;
+                }
                 let updated = tx
                     .execute(
                         "UPDATE device_groups SET name = ?2 WHERE id = ?1",

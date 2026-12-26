@@ -15,6 +15,14 @@ authentication if the database works.
 Authenticated by the session cookie. Every request that is not GET also needs
 the header `X-Signox-Request: 1`, which protects against cross-site requests.
 
+Playlist details, displays, groups, schedules and settings include a
+`revision` for their editable fields. Include it in a PUT to reject stale
+edits. The CMS checks it inside the write transaction and returns
+`409 stale_edit` if another edit won. Keep the draft, fetch the current
+record and reconcile the changes. A schedule switch changes its revision.
+Display heartbeats and playlist usage do not. Omitting the revision keeps
+the original unconditional PUT behavior for existing clients.
+
 ### Access
 
 | Request | Body | Result |

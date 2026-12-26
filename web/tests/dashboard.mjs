@@ -118,6 +118,19 @@ test("mobile navigation, media uploads, filtering and account controls", { timeo
     const patch = page.waitForRequest((request) => request.method() === "PATCH");
     await toggle.click();
     assert.deepEqual((await patch).postDataJSON(), { enabled: false });
+    await page.locator("li.off").getByRole("button", { name: /Morning/ }).click();
+    await field("Name").fill("Unsaved schedule");
+    const changed = await page.request.patch(base + "/api/schedules/" + scheduled.id, {
+      data: { enabled: true }, headers: { "x-signox-request": "1" },
+    });
+    assert.ok(changed.ok());
+    await button("Save schedule").click();
+    await page.getByRole("alert").filter({ hasText: "changed while you were editing" }).waitFor();
+    assert.equal(await field("Name").inputValue(), "Unsaved schedule");
+    const [current] = await (await page.request.get(base + "/api/schedules")).json();
+    assert.equal(current.name, "Morning");
+    assert.equal(current.enabled, true);
+    await page.keyboard.press("Escape");
     await page.getByRole("link", { name: "Settings" }).click();
     await button("Add administrator").waitFor();
     await checkWidth(page, 320);

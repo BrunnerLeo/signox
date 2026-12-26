@@ -61,7 +61,7 @@ function Defaults({ settings, playlists, onSaved }: { settings: Settings; playli
     // Only what this form shows, so that it does not undo what was saved
     // elsewhere in the meantime.
     const { timezone, default_playlist_id, menu_pin } = input;
-    await api.saveSettings({ timezone, default_playlist_id, menu_pin });
+    await api.saveSettings({ timezone, default_playlist_id, menu_pin, revision: settings.revision });
     toast("Settings saved. Displays are updating.");
     await onSaved();
   });
@@ -127,7 +127,7 @@ function Alerts({ settings, onSaved }: { settings: Settings; onSaved: () => Prom
   const [testing, setTesting] = useState(false);
   const changed = url.trim() !== (settings.alert_webhook_url ?? "") || minutes !== settings.alert_after_minutes;
   const form = useSubmit(async () => {
-    await api.saveSettings({ alert_webhook_url: url.trim() || null, alert_after_minutes: minutes });
+    await api.saveSettings({ alert_webhook_url: url.trim() || null, alert_after_minutes: minutes, revision: settings.revision });
     toast(url.trim() ? "Alerts saved. Send a test message to check the address." : "Alerts switched off");
     await onSaved();
   });

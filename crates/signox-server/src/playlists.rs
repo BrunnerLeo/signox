@@ -29,6 +29,7 @@ pub struct Summary {
 
 #[derive(Serialize)]
 pub struct Playlist {
+    revision: String,
     #[serde(flatten)]
     summary: Summary,
     items: Vec<Item>,
@@ -110,7 +111,12 @@ fn find(conn: &Connection, id: i64) -> ApiResult<Playlist> {
             })
         })?
         .collect::<Result<_, _>>()?;
-    Ok(Playlist { summary, items })
+    let revision = crate::util::edit_revision(&(id, &summary.name, &items))?;
+    Ok(Playlist {
+        revision,
+        summary,
+        items,
+    })
 }
 
 /// Confirms that a playlist chosen in a form exists.
@@ -144,6 +150,7 @@ pub async fn show(State(app): State<Ctx>, _: Admin, Id(id): Id) -> ApiResult<Jso
 
 #[derive(Deserialize)]
 pub struct PlaylistInput {
+    revision: Option<String>,
     name: String,
     #[serde(default)]
     items: Vec<ItemInput>,
@@ -255,6 +262,9 @@ pub async fn update(
         .db
         .change(admin, "Updated playlist", Some(id), move |conn| {
             let tx = conn.transaction()?;
+            if let Some(expected) = &input.revision {
+                crate::util::check_revision(expected, &find(&tx, id)?.revision)?;
+            }
             let updated = tx
                 .execute(
                     "UPDATE playlists SET name = ?2, updated_at = ?3 WHERE id = ?1",

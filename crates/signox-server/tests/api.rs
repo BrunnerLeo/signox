@@ -1495,6 +1495,86 @@ async fn status_reports_feed_monitoring() {
 }
 
 #[tokio::test]
+async fn saving_an_older_schedule_does_not_reverse_a_toggle() {
+    let cms = Cms::new().await;
+    let playlist = cms.playlist("Original", &[]).await;
+    let mut stale = cms
+        .call("POST", "/api/schedules", weekly(playlist))
+        .await
+        .expect(201)
+        .json();
+    let path = format!("/api/schedules/{}", stale["id"]);
+    cms.call("PATCH", &path, json!({"enabled":false}))
+        .await
+        .expect(200);
+    stale["name"] = "Outdated edit".into();
+    cms.call("PUT", &path, stale).await.error(409, "stale_edit");
+    let mut latest = cms.get("/api/schedules").await.json()[0].clone();
+    assert_eq!(latest["enabled"], false);
+    assert_eq!(latest["name"], "Always");
+    latest["name"] = "Updated without enabling".into();
+    let saved = cms.call("PUT", &path, latest).await.expect(200).json();
+    assert_eq!(saved["enabled"], false);
+    assert_eq!(saved["name"], "Updated without enabling");
+}
+
+#[tokio::test]
+async fn stale_edits_do_not_overwrite_newer_changes() {
+    let cms = Cms::new().await;
+    let (device, _) = cms.pair("Screen").await;
+    let display = format!("/api/devices/{device}");
+    let playlist = cms.playlist("Playlist", &[]).await;
+    let playlist = format!("/api/playlists/{playlist}");
+    let group = cms
+        .call(
+            "POST",
+            "/api/groups",
+            json!({"name":"Group", "device_ids":[device]}),
+        )
+        .await
+        .expect(201)
+        .json();
+    for (path, mut old, field, value) in [
+        (
+            display.clone(),
+            cms.get(&display).await.json(),
+            "volume",
+            json!(44),
+        ),
+        (
+            playlist.clone(),
+            cms.get(&playlist).await.json(),
+            "name",
+            json!("Updated list"),
+        ),
+        (
+            format!("/api/groups/{}", group["id"]),
+            group,
+            "device_ids",
+            json!([]),
+        ),
+        (
+            "/api/settings".to_owned(),
+            cms.get("/api/settings").await.json(),
+            "timezone",
+            json!("Europe/Vienna"),
+        ),
+    ] {
+        let mut current = old.clone();
+        current[field] = value.clone();
+        let updated = cms.call("PUT", &path, current).await.expect(200).json();
+        assert_eq!(updated[field], value);
+        assert_ne!(updated["revision"], old["revision"], "{path}");
+        cms.call("PUT", &path, old.clone())
+            .await
+            .error(409, "stale_edit");
+        // API clients predating revisions may still submit unconditional edits.
+        old.as_object_mut().unwrap().remove("revision");
+        cms.call("PUT", &path, old).await.expect(200);
+    }
+}
+
+#[tokio::test]
 async fn toggling_a_schedule_preserves_a_concurrent_edit() {
     let cms = Cms::new().await;
     let playlist = cms.playlist("Original", &[]).await;
@@ -1517,6 +1597,8 @@ async fn toggling_a_schedule_preserves_a_concurrent_edit() {
         .expect(200)
         .json();
     edited["enabled"] = false.into();
+    assert_ne!(edited["revision"], updated["revision"]);
+    edited["revision"] = updated["revision"].clone();
     assert_eq!(updated, edited);
     cms.call("PATCH", &path, json!({"enabled":true, "name":"lost"}))
         .await
@@ -1562,8 +1644,12 @@ async fn data_survives_a_restart_and_only_one_server_may_run() {
     );
     let (dir, cookie) = (cms.dir, cms.cookie);
     drop((cms.router, cms.app));
-    // Leftovers of an upload that was cut off by a crash.
-    std::fs::write(config.data_dir.join("tmp/partial"), "x").unwrap();
+    // A real interrupted upload uses a 64-digit random hexadecimal name.
+    // Other files in the temporary directory must survive startup.
+    let tmp = config.data_dir.join("tmp");
+    let partial = tmp.join("a".repeat(64));
+    std::fs::write(&partial, "x").unwrap();
+    std::fs::write(tmp.join("partial"), "unrelated").unwrap();
     let (app, _) = App::open(config).unwrap();
     let cms = Cms {
         router: router(app.clone()),
@@ -1575,11 +1661,10 @@ async fn data_survives_a_restart_and_only_one_server_may_run() {
         cms.get("/api/media").await.expect(200).json()[0]["id"],
         media
     );
+    assert!(!partial.exists());
     assert_eq!(
-        std::fs::read_dir(cms.dir.path().join("data/tmp"))
-            .unwrap()
-            .count(),
-        0
+        std::fs::read_to_string(tmp.join("partial")).unwrap(),
+        "unrelated"
     );
 }
 
@@ -1913,7 +1998,7 @@ async fn the_menu_pin_reaches_the_players_and_must_be_digits() {
     let saved = cms.call("PUT", "/api/settings", older).await.expect(200);
     assert_eq!(
         saved.json(),
-        json!({"timezone": "Europe/Berlin", "default_playlist_id": null, "menu_pin": "0420",
+        json!({"revision":saved.json()["revision"], "timezone": "Europe/Berlin", "default_playlist_id": null, "menu_pin": "0420",
                "alert_webhook_url": "https://chat.example/hook", "alert_after_minutes": 9})
     );
     let saved = cms
@@ -2017,18 +2102,20 @@ async fn a_schedule_for_a_group_reaches_exactly_its_displays() {
 
     // Moving the displays moves the schedule with them.
     let path = format!("/api/groups/{id}");
-    cms.call(
-        "PUT",
-        &path,
-        json!({"name": "Windows", "device_ids": [second]}),
-    )
-    .await
-    .expect(200);
+    let updated = cms
+        .call(
+            "PUT",
+            &path,
+            json!({"name": "Windows", "device_ids": [second]}),
+        )
+        .await
+        .expect(200)
+        .json();
     assert_eq!(playlists(&first_token).await, (0, 0));
     assert_eq!(playlists(&second_token).await, (1, 1));
     assert_eq!(
         cms.get("/api/groups").await.json(),
-        json!([{"id": id, "name": "Windows", "device_ids": [second]}])
+        json!([{"revision": updated["revision"], "id": id, "name": "Windows", "device_ids": [second]}])
     );
 
     // Without its group the schedule would match nothing, so it is switched off.

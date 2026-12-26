@@ -91,7 +91,7 @@ export function PlaylistPage({ id }: { id: number }) {
   }, [id]);
   return (
     <Await of={loaded}>
-      {({ playlist, media }) => <Editor key={playlist.updated_at} playlist={playlist} media={media} onSaved={loaded.reload} />}
+      {({ playlist, media }) => <Editor key={playlist.revision} playlist={playlist} media={media} onSaved={loaded.reload} />}
     </Await>
   );
 }
@@ -118,7 +118,7 @@ function Editor({ playlist, media, onSaved }: { playlist: Playlist; media: Media
   }, [changed]);
 
   const form = useSubmit(async () => {
-    await api.savePlaylist(playlist.id, { name, items });
+    await api.savePlaylist(playlist.id, { name, items, revision: playlist.revision });
     toast("Playlist saved. Displays that use it are updating.");
     await onSaved();
   });

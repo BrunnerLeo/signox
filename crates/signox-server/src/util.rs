@@ -22,6 +22,24 @@ pub fn sha256_hex(data: &[u8]) -> String {
     hex(&Sha256::digest(data))
 }
 
+/// Fingerprint only the editable fields. A player heartbeat or a change of
+/// playlist usage must not invalidate an open editor.
+pub fn edit_revision(fields: &impl serde::Serialize) -> rusqlite::Result<String> {
+    let bytes = serde_json::to_vec(fields)
+        .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+    Ok(sha256_hex(&bytes))
+}
+
+pub fn check_revision(expected: &str, actual: &str) -> crate::error::ApiResult<()> {
+    if expected != actual {
+        return Err(crate::error::ApiError::conflict(
+            "stale_edit",
+            "This changed while you were editing. Copy your changes and reload the page before saving.",
+        ));
+    }
+    Ok(())
+}
+
 /// Canonical on-disk names for content hashes and private upload files.
 pub fn is_hex_256(name: &str) -> bool {
     name.len() == 64

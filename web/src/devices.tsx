@@ -289,7 +289,7 @@ export function DevicePage({ id }: { id: number }) {
                 </div>
                 <div>
                   <DeviceForm
-                    key={JSON.stringify([d.name, d.timezone, d.default_playlist_id, d.rotation, d.volume])}
+                    key={d.id}
                     device={d}
                     playlists={playlists}
                     settings={settings}
@@ -382,16 +382,21 @@ const ROTATIONS = [
 type FormProps = { device: Device; playlists: PlaylistSummary[]; settings: Settings; onSaved: () => Promise<void> };
 
 function DeviceForm({ device: d, playlists, settings, onSaved }: FormProps) {
-  const [input, setInput] = useState<DeviceSettings>({
+  // Follow polling only until the first edit. Keep the corresponding
+  // revision with the draft so a refresh cannot silently replace it.
+  const [draft, setDraft] = useState<DeviceSettings | null>(null);
+  const input = draft ?? {
+    revision: d.revision,
     name: d.name,
     timezone: d.timezone,
     default_playlist_id: d.default_playlist_id,
     rotation: d.rotation,
     volume: d.volume,
-  });
-  const set = (values: Partial<DeviceSettings>) => setInput((i) => ({ ...i, ...values }));
+  };
+  const set = (values: Partial<DeviceSettings>) => setDraft((i) => ({ ...(i ?? input), ...values }));
   const form = useSubmit(async () => {
     await api.saveDevice(d.id, input);
+    setDraft(null);
     toast("Display saved. It is updating.");
     await onSaved();
   });

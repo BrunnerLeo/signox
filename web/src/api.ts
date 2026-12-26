@@ -33,6 +33,7 @@ export interface PlaylistItem {
 }
 
 export interface Playlist extends PlaylistSummary {
+  revision: string;
   items: PlaylistItem[];
 }
 
@@ -59,10 +60,12 @@ export interface ScheduleInput {
 }
 
 export interface Schedule extends ScheduleInput {
+  revision: string;
   id: number;
 }
 
 export interface Group {
+  revision: string;
   id: number;
   name: string;
   device_ids: number[];
@@ -95,6 +98,7 @@ export interface DeviceStatus {
 }
 
 export interface DeviceSettings {
+  revision: string;
   name: string;
   timezone: string | null;
   default_playlist_id: number | null;
@@ -136,6 +140,7 @@ export interface Timeline {
 }
 
 export interface Settings {
+  revision: string;
   timezone: string;
   default_playlist_id: number | null;
   alert_webhook_url: string | null;
@@ -248,13 +253,13 @@ export const api = {
   playlists: () => call<PlaylistSummary[]>("GET", "/playlists"),
   playlist: (id: number) => call<Playlist>("GET", `/playlists/${id}`),
   createPlaylist: (name: string) => call<Playlist>("POST", "/playlists", { name }),
-  savePlaylist: (id: number, input: { name: string; items: PlaylistItem[] }) =>
+  savePlaylist: (id: number, input: Pick<Playlist, "revision" | "name" | "items">) =>
     call<Playlist>("PUT", `/playlists/${id}`, input),
   deletePlaylist: (id: number) => call<void>("DELETE", `/playlists/${id}`),
 
   schedules: () => call<Schedule[]>("GET", "/schedules"),
   setScheduleEnabled: (id: number, enabled: boolean) => call<Schedule>("PATCH", `/schedules/${id}`, { enabled }),
-  saveSchedule: (id: number | null, input: ScheduleInput) =>
+  saveSchedule: (id: number | null, input: ScheduleInput & { revision?: string }) =>
     id === null ? call<Schedule>("POST", "/schedules", input) : call<Schedule>("PUT", `/schedules/${id}`, input),
   deleteSchedule: (id: number) => call<void>("DELETE", `/schedules/${id}`),
 
@@ -268,7 +273,7 @@ export const api = {
   removePlayerApp: (revision: string) => call<void>("DELETE", `/player-app?expected=${encodeURIComponent(revision)}`),
 
   groups: () => call<Group[]>("GET", "/groups"),
-  saveGroup: (id: number | null, input: { name: string; device_ids: number[] }) =>
+  saveGroup: (id: number | null, input: { name: string; device_ids: number[]; revision?: string }) =>
     id === null ? call<Group>("POST", "/groups", input) : call<Group>("PUT", `/groups/${id}`, input),
   deleteGroup: (id: number) => call<void>("DELETE", `/groups/${id}`),
 

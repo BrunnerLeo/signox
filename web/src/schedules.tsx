@@ -147,7 +147,7 @@ function ScheduleDialog({ schedule, playlists, devices, groups, onClose, onSaved
   const [deleting, setDeleting] = useState(false);
   const set = (values: Partial<ScheduleInput>) => setInput((i) => ({ ...i, ...values }));
   const form = useSubmit(async () => {
-    await api.saveSchedule(schedule?.id ?? null, input);
+    await api.saveSchedule(schedule?.id ?? null, { ...input, revision: schedule?.revision });
     toast("Schedule saved. Displays are updating.");
     await onSaved();
     onClose();
