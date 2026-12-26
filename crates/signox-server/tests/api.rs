@@ -690,6 +690,82 @@ async fn uploads_without_a_declared_length_are_limited_too() {
 }
 
 #[tokio::test]
+async fn media_and_previews_recheck_authorization_before_reuse() {
+    let cms = Cms::new().await;
+    let id = cms.media("poster.jpg").await;
+    let path = format!("/api/media/{id}/content");
+    let thumb = format!("/api/media/{id}/thumbnail");
+    send(
+        &cms.router,
+        cms.request("PUT", &thumb)
+            .body(fixture("poster.jpg").into())
+            .unwrap(),
+    )
+    .await
+    .expect(204);
+    let first = cms.get(&path).await.expect(200);
+    assert_eq!(first.headers["cache-control"], "private, no-cache");
+    assert_eq!(
+        cms.get(&thumb).await.expect(200).headers["cache-control"],
+        "no-store"
+    );
+    let revalidate = || {
+        send(
+            &cms.router,
+            cms.request("GET", &path)
+                .header("if-none-match", &first.headers["etag"])
+                .body(Body::empty())
+                .unwrap(),
+        )
+    };
+    assert!(revalidate().await.expect(304).body.is_empty());
+    cms.call("DELETE", "/api/session", Value::Null)
+        .await
+        .expect(204);
+    revalidate().await.expect(401);
+    cms.get(&thumb).await.expect(401);
+}
+
+#[tokio::test]
+async fn damaged_media_metadata_and_redirected_files_are_not_served() {
+    let cms = Cms::new().await;
+    let id = cms.media("poster.jpg").await;
+    let path = format!("/api/media/{id}/content");
+    let storage = &cms.app.config.data_dir;
+    let db = rusqlite::Connection::open(storage.join("signox.db")).unwrap();
+    let saved = cms.dir.path().join("archive");
+    db.execute("UPDATE media SET mime='application/octet-stream'", [])
+        .unwrap();
+    cms.get(&path).await.expect(500);
+    assert!(backup::create(storage, &saved).is_err());
+    db.execute("UPDATE media SET mime='image/jpeg'", [])
+        .unwrap();
+    let hash: String = db
+        .query_row("SELECT sha256 FROM media", [], |row| row.get(0))
+        .unwrap();
+    let file = storage.join("media").join(&hash);
+    std::fs::remove_file(&file).unwrap();
+    let unrelated = cms.dir.path().join("unrelated");
+    std::fs::write(&unrelated, fixture("poster.jpg")).unwrap();
+    std::os::unix::fs::symlink(&unrelated, &file).unwrap();
+    cms.get(&path).await.expect(404);
+    std::os::unix::fs::symlink(&unrelated, storage.join(format!("thumbs/{id}.jpg"))).unwrap();
+    cms.get(&format!("/api/media/{id}/thumbnail"))
+        .await
+        .expect(404);
+    db.execute("UPDATE media SET sha256='broken'", []).unwrap();
+    cms.get(&path).await.expect(500);
+    cms.call("DELETE", &format!("/api/media/{id}"), Value::Null)
+        .await
+        .expect(500);
+    assert_eq!(
+        db.query_row("SELECT COUNT(*) FROM media", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        1
+    );
+}
+
+#[tokio::test]
 async fn reupload_repairs_lost_or_damaged_content_without_breaking_playlists() {
     let cms = Cms::new().await;
     let original = fixture("red-2s.mp4");

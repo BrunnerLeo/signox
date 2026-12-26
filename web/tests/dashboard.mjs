@@ -71,7 +71,8 @@ test("responsive dashboard, accessible controls, uploads, concurrent edits and a
     }
     const executablePath = process.env.CHROME_BIN;
     browser = await chromium.launch(executablePath ? { executablePath } : { channel: "chrome" });
-    const page = await browser.newPage();
+    const context = await browser.newContext();
+    const page = await context.newPage();
     await page.clock.install();
     const errors = [];
     page.on("pageerror", (e) => errors.push(e.message));
@@ -112,7 +113,22 @@ test("responsive dashboard, accessible controls, uploads, concurrent edits and a
       assert.equal(result.ok(), true, path);
       return result.json();
     };
-    const [file] = await (await page.request.get(base + "/api/media")).json();
+    const files = await (await page.request.get(base + "/api/media")).json();
+    const [file] = files;
+    const poster = files.find((item) => item.mime === "image/jpeg");
+    assert.ok(poster?.has_thumbnail);
+    // Keep an ordinary tab without Playwright request interception, which
+    // itself disables the HTTP cache. Its cookie follows the main tab.
+    const previews = await page.context().newPage();
+    await previews.goto(base + "/#/library");
+    const fetchImages = () => previews.evaluate(async (id) => Promise.all(
+      ["content", "thumbnail"].map(async (kind) => {
+        const reply = await fetch(`/api/media/${id}/${kind}`);
+        await reply.arrayBuffer();
+        return reply.status;
+      }),
+    ), poster.id);
+    assert.deepEqual(await fetchImages(), [200, 200]);
     const playlist = await post("playlists", { name: "Lobby", items: [{ media_id: file.id }] });
     const scheduled = await post("schedules", {
       name: "Morning", playlist_id: playlist.id, priority: 10, all_devices: true, enabled: true,
@@ -215,6 +231,8 @@ test("responsive dashboard, accessible controls, uploads, concurrent edits and a
     await dialog.getByRole("button", { name: "Close" }).click();
     await button("Sign out here").click();
     await button("Sign in").waitFor();
+    assert.deepEqual(await fetchImages(), [401, 401]);
+    await previews.close();
     assert.deepEqual(errors, []);
   } finally {
     await browser?.close();

@@ -10,7 +10,7 @@ use axum::{
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use tokio::io::{AsyncWriteExt, BufWriter};
+use tokio::io::{AsyncReadExt, AsyncWriteExt, BufWriter};
 use tokio_stream::StreamExt;
 use tower::ServiceExt;
 use tower_http::services::ServeFile;
@@ -233,7 +233,7 @@ pub async fn upload(
     }
     let info = probed.map_err(|refusal| unsupported(refusal.message))?;
 
-    let target = app.media_path(&sha256);
+    let target = app.media_path(&sha256)?;
     // Verify an apparent duplicate off the database lock. Uploading the same
     // bytes again is also the repair path for a lost or corrupted file.
     let check = target.clone();
@@ -371,10 +371,11 @@ pub async fn remove(State(app): State<Ctx>, admin: Admin, Id(id): Id) -> ApiResu
                     ),
                 ));
             }
+            let stored = state.media_path(&media.sha256)?;
             conn.execute("DELETE FROM media WHERE id = ?1", [id])?;
             // Still inside the database lock, so an upload of the same content
             // cannot slip in between.
-            for path in [state.media_path(&media.sha256), state.thumb_path(id)] {
+            for path in [stored, state.thumb_path(id)] {
                 if let Err(e) = std::fs::remove_file(&path)
                     && e.kind() != std::io::ErrorKind::NotFound
                 {
@@ -386,39 +387,88 @@ pub async fn remove(State(app): State<Ctx>, admin: Admin, Id(id): Id) -> ApiResu
         .await
 }
 
-/// Streams a media file with support for `Range` requests.
-pub async fn serve_file(app: &App, sha256: &str, mime: &str, request: Request) -> Response {
-    let mut response = serve(app.media_path(sha256), mime, request).await;
-    // Only the media routes have immutable content behind a stable id.
-    // The app offer can change at the same URL.
-    if response.status().is_success() {
-        response.headers_mut().insert(
-            header::CACHE_CONTROL,
-            HeaderValue::from_static("private, max-age=31536000, immutable"),
-        );
+/// Only formats produced by the media probe can be served on the CMS origin.
+pub(crate) fn media_kind(mime: &str) -> Option<&'static str> {
+    match mime {
+        "image/png" | "image/jpeg" | "image/webp" => Some("image"),
+        "video/mp4" | "video/webm" => Some("video"),
+        _ => None,
     }
-    response
 }
 
-pub(crate) async fn serve(path: std::path::PathBuf, mime: &str, request: Request) -> Response {
-    let mime = mime.parse().expect("stored types are valid");
-    let service = ServeFile::new_with_mime(&path, &mime).with_buf_chunk_size(128 * 1024);
-    let response = match service.oneshot(request).await {
-        Ok(response) => response.map(Body::new),
-        Err(never) => match never {},
+/// Streams a media file with support for Range and authenticated revalidation.
+pub async fn serve_file(
+    app: &App,
+    sha256: &str,
+    mime: &str,
+    request: Request,
+) -> ApiResult<Response> {
+    if media_kind(mime).is_none() {
+        return Err(ApiError::internal("invalid stored content type"));
+    }
+    serve(app.media_path(sha256)?, mime, request, Some(sha256)).await
+}
+
+fn missing() -> ApiError {
+    ApiError::new(
+        StatusCode::NOT_FOUND,
+        "file_missing",
+        "The file is missing on the server. Upload it again.",
+    )
+}
+
+async fn regular_size(path: &Path) -> ApiResult<u64> {
+    match tokio::fs::symlink_metadata(path).await {
+        Ok(meta) if meta.is_file() => Ok(meta.len()),
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+        _ => Err(missing()),
+    }
+}
+
+pub(crate) async fn serve(
+    path: std::path::PathBuf,
+    mime: &str,
+    mut request: Request,
+    hash: Option<&str>,
+) -> ApiResult<Response> {
+    regular_size(&path).await?;
+    let mime = mime.parse().map_err(ApiError::internal)?;
+    // The CMS has already checked the requester and the current playlist.
+    // The hash validator avoids transferring the bytes again, even across a
+    // restore where the same numeric id could now refer to another file.
+    let tag = hash
+        .map(|h| HeaderValue::from_str(&format!("\"{h}\"")))
+        .transpose()
+        .map_err(ApiError::internal)?;
+    let matched = tag
+        .as_ref()
+        .is_some_and(|t| request.headers().get(header::IF_NONE_MATCH) == Some(t));
+    let mut response = if matched {
+        StatusCode::NOT_MODIFIED.into_response()
+    } else {
+        if tag.is_some() && request.headers().contains_key(header::IF_NONE_MATCH) {
+            request.headers_mut().remove(header::IF_MODIFIED_SINCE);
+        }
+        let service = ServeFile::new_with_mime(&path, &mime).with_buf_chunk_size(128 * 1024);
+        match service.oneshot(request).await {
+            Ok(response) => response.map(Body::new),
+            Err(never) => match never {},
+        }
     };
     if response.status() == StatusCode::NOT_FOUND {
-        tracing::error!(path = %path.display(), "a file is missing from the data directory");
-        return ApiError::new(
-            StatusCode::NOT_FOUND,
-            "file_missing",
-            "The file is missing on the server. Upload it again.",
-        )
-        .into_response();
+        return Err(missing());
     }
-    response
+    if let Some(tag) = tag
+        && (response.status().is_success() || response.status() == StatusCode::NOT_MODIFIED)
+    {
+        response.headers_mut().insert(header::ETAG, tag);
+        response.headers_mut().insert(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("private, no-cache"),
+        );
+    }
+    Ok(response)
 }
-
 pub async fn content(
     State(app): State<Ctx>,
     _: Admin,
@@ -426,21 +476,27 @@ pub async fn content(
     request: Request,
 ) -> ApiResult<Response> {
     let media = app.db.call(move |c| find(c, id)).await?;
-    Ok(serve_file(&app, &media.sha256, &media.mime, request).await)
+    serve_file(&app, &media.sha256, &media.mime, request).await
 }
 
 pub async fn thumbnail(State(app): State<Ctx>, _: Admin, Id(id): Id) -> ApiResult<Response> {
-    match tokio::fs::read(app.thumb_path(id)).await {
-        Ok(data) => Ok((
-            [
-                (header::CONTENT_TYPE, "image/jpeg"),
-                (header::CACHE_CONTROL, "private, max-age=86400"),
-            ],
-            data,
-        )
-            .into_response()),
-        Err(_) => Err(ApiError::not_found("thumbnail")),
+    let path = app.thumb_path(id);
+    let absent = || ApiError::not_found("thumbnail");
+    let size = regular_size(&path).await.map_err(|_| absent())?;
+    if size > MAX_THUMB_BYTES as u64 {
+        return Err(absent());
     }
+    let mut data = Vec::with_capacity(size as usize);
+    tokio::fs::File::open(&path)
+        .await
+        .map_err(|_| absent())?
+        .take(MAX_THUMB_BYTES as u64 + 1)
+        .read_to_end(&mut data)
+        .await?;
+    if !valid_thumbnail(&data) {
+        return Err(absent());
+    }
+    Ok(([(header::CONTENT_TYPE, "image/jpeg")], data).into_response())
 }
 
 pub(crate) fn valid_thumbnail(data: &[u8]) -> bool {

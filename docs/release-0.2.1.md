@@ -18,7 +18,9 @@ It uses the same database schema as 0.2.0 and accepts existing paired players.
 - A busy calendar processes each boundary in order without rechecking every
   schedule at each change. The player avoids building lists of time windows.
 - The server checks video structure with bounded parsing and can repair
-  damaged stored media when the same original is uploaded again.
+  damaged stored media when the same original is uploaded again. Browser
+  previews require a valid session before reuse. Clear old browser caches on
+  shared computers after upgrading from 0.2.0.
 - Restore validates the archive and can recover an interrupted replacement.
   Backup retries once if content is removed during a copy. Rotation checks
   new snapshots before removing older ones.

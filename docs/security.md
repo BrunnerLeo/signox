@@ -14,6 +14,7 @@
 | Paths | Files are named by hash or number, never by user input; the player accepts only valid hashes from the server |
 | Rate limits | Password endpoints, pairing requests and polling, per address (IPv6 per /64) |
 | Browser | Strict Content Security Policy without inline code or foreign origins, no framing |
+| Browser cache | Full media needs authorization before reuse. Thumbnail and APK responses use `no-store`. |
 | TLS | rustls with TLS 1.2 and 1.3 in the server, or a reverse proxy; the player checks certificates or pins one confirmed fingerprint |
 | Redirects | The player never follows them, so a credential cannot reach another host |
 | Container | Empty base image, user 10001, read-only file system, no capabilities, memory limit |

@@ -58,6 +58,12 @@ numeric `subject_id`. The CMS keeps the latest 500 entries.
 | `GET /api/media/{id}/content` | The file, supports `Range` |
 | `GET`, `PUT /api/media/{id}/thumbnail` | JPEG, at most 1024×1024 and 256 KB |
 
+Media responses use `Cache-Control: private, no-cache` and an ETag based on
+the content hash. Send the ETag in `If-None-Match` to revalidate. The CMS
+checks access before returning 304. Thumbnail and APK responses use
+`Cache-Control: no-store`. Android keeps its verified files in app storage
+independently of HTTP caching.
+
 Upload errors: `409 duplicate_media`, `413 too_large`, `422 unsupported_media`,
 `507 storage_full`. The answer to an upload has `"converted": true` if the
 server stored the file as H.264 because the original does not play. That

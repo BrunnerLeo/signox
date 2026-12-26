@@ -114,8 +114,11 @@ impl App {
         Ok((app, setup_code))
     }
 
-    pub(crate) fn media_path(&self, sha256: &str) -> PathBuf {
-        self.config.data_dir.join("media").join(sha256)
+    pub(crate) fn media_path(&self, sha256: &str) -> ApiResult<PathBuf> {
+        if !is_hex_256(sha256) {
+            return Err(ApiError::internal("invalid stored content hash"));
+        }
+        Ok(self.config.data_dir.join("media").join(sha256))
     }
 
     pub(crate) fn player_app_path(&self, sha256: &str) -> PathBuf {

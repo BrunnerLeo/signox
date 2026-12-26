@@ -116,8 +116,17 @@ fn contents(db: &Path) -> Outcome<Vec<Asset>> {
         if check != "ok" {
             return Ok(Err(format!("{} is damaged: {check}", db.display())));
         }
-        conn.prepare("SELECT id, sha256, size, has_thumb FROM media")?
+        conn.prepare("SELECT id, sha256, size, has_thumb, kind, mime FROM media")?
             .query_map([], |r| {
+                let kind: String = r.get(4)?;
+                let mime: String = r.get(5)?;
+                if crate::media::media_kind(&mime) != Some(kind.as_str()) {
+                    return Err(rusqlite::Error::FromSqlConversionFailure(
+                        5,
+                        rusqlite::types::Type::Text,
+                        "invalid stored content type".into(),
+                    ));
+                }
                 Ok(Asset {
                     id: r.get(0)?,
                     hash: r.get(1)?,

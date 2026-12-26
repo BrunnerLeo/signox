@@ -384,7 +384,7 @@ pub async fn media(
             .ok_or_else(|| ApiError::not_found("file"))
         })
         .await?;
-    Ok(serve_file(&app, &sha256, &mime, request).await)
+    serve_file(&app, &sha256, &mime, request).await
 }
 
 // ---- Status reports ------------------------------------------------------

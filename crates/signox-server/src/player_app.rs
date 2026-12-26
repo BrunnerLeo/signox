@@ -20,7 +20,7 @@ use crate::{
     auth::{Admin, Device},
     error::{ApiError, ApiResult, Input},
     media::{receive, serve},
-    util::{clean_label, now_ms},
+    util::{clean_label, is_hex_256, now_ms},
 };
 
 const MIME: &str = "application/vnd.android.package-archive";
@@ -67,7 +67,8 @@ pub fn load(conn: &Connection) -> rusqlite::Result<Option<PlayerApp>> {
         .prepare_cached("SELECT value FROM settings WHERE key = ?1")?
         .query_row([KEY], |r| r.get::<_, String>(0))
         .optional()?
-        .and_then(|json| serde_json::from_str(&json).ok()))
+        .and_then(|json| serde_json::from_str::<PlayerApp>(&json).ok())
+        .filter(|offer| is_hex_256(&offer.sha256) && offer.size > 0))
 }
 
 #[derive(Serialize)]
@@ -342,7 +343,7 @@ pub async fn download(
         })
         .await?
         .ok_or_else(|| ApiError::not_found("file"))?;
-    Ok(serve(app.player_app_path(&offered.sha256), MIME, request).await)
+    serve(app.player_app_path(&offered.sha256), MIME, request, None).await
 }
 
 #[cfg(test)]
