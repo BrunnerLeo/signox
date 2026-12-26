@@ -19,6 +19,7 @@ for the structure.
 | Player on a device or emulator (resets the player, restarts the device) | `python3 scripts/device-test.py <serial>` |
 | License texts, after a change of dependencies | `python3 scripts/licenses.py` |
 | Measurements | `cargo build --release && python3 scripts/measure.py` |
+| Package a release | `SIGNOX_PREVIOUS_APK=path/to/previous.apk scripts/package.sh dist/releases` from a clean checkout |
 
 `:core:test` starts `target/debug/signox-server`, so run `cargo build` before,
 or set `SIGNOX_SERVER_BINARY`. Gradle needs `JAVA_HOME` (17 or newer; the JDK
