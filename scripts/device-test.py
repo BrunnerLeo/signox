@@ -68,9 +68,19 @@ def Screen():
 
 def shot(name):
     if args.shots:
-        os.makedirs(args.shots, exist_ok=True)
-        with open(f"{args.shots}/{name}.png", "wb") as f:
-            f.write(adb("exec-out", "screencap", "-p", raw=True))
+        # A capture can show a pairing code. Never follow or overwrite a
+        # previous capture in the operator's output directory.
+        data = adb("exec-out", "screencap", "-p", raw=True)
+        if not data:
+            raise RuntimeError("adb returned an empty screenshot")
+        os.makedirs(args.shots, mode=0o700, exist_ok=True)
+        path = os.path.join(args.shots, name + ".png")
+        try:
+            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        except FileExistsError:
+            fd, _ = tempfile.mkstemp(prefix=name + "-", suffix=".png", dir=args.shots)
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
 
 
 def check(name, passed, detail=""):

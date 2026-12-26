@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Regression frames from the phone and TV emulator test paths."""
 import gzip
+import os
 from pathlib import Path
 import runpy
 import struct
@@ -84,6 +85,30 @@ class Capture(unittest.TestCase):
             report.assert_called_once_with("ready", True, "0.5 s")
             helpers["measure"](0.25)
             self.assertIn("processor 10.0 % of one core", output.call_args.args[0])
+
+    def test_pairing_captures_are_private_and_never_replace_previous_files(self):
+        helpers = self.device_helpers()
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory, "shots")
+            helpers["args"].shots = str(target)
+            with patch.dict(helpers["shot"].__globals__, adb=Mock(side_effect=[b"first", b"second"])):
+                helpers["shot"]("2-pairing")
+                helpers["shot"]("2-pairing")
+            self.assertEqual((target / "2-pairing.png").read_bytes(), b"first")
+            captures = list(target.glob("*.png"))
+            self.assertEqual(sorted(f.read_bytes() for f in captures), [b"first", b"second"])
+            if os.name == "posix":
+                for path in [target, *captures]:
+                    self.assertEqual(path.stat().st_mode & 0o077, 0)
+
+    def test_failed_screenshot_leaves_no_empty_file(self):
+        helpers = self.device_helpers()
+        with tempfile.TemporaryDirectory() as directory:
+            helpers["args"].shots = directory
+            for adb in [Mock(side_effect=RuntimeError()), Mock(return_value=b"")]:
+                with patch.dict(helpers["shot"].__globals__, adb=adb), self.assertRaises(RuntimeError):
+                    helpers["shot"]("2-pairing")
+            self.assertEqual(list(Path(directory).iterdir()), [])
 
     def test_crash_check_accepts_one_induced_error_only(self):
         induced = self.device_helpers()["induced_crash"]

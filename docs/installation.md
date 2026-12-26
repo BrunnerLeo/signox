@@ -373,7 +373,9 @@ block automatic recovery. Frame samples report their rate and can miss brief
 interruptions between samples.
 
 Use `--shots <private-directory>` to save screen captures. They can contain a
-pairing code, server address or other private information. On a timeout,
+pairing code, server address or other private information. On POSIX systems
+new captures are readable only by the owner. Repeated runs give new files
+unique names when a previous capture already exists. On a timeout,
 the test checks whether Android has a foreground “not responding” dialog.
 It reports a fixed description without the window title and leaves the
 dialog in place. A dialog covering the player still fails the screen check.
