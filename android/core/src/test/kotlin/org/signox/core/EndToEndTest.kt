@@ -336,6 +336,8 @@ class LimitsTest : EndToEnd() {
         assertEquals(names, upgraded.playing())
         upgraded.agent.start()
         await("offline after upgrade") { upgraded.agent.sync.error != null }
+        assertNull(upgraded.state.triedApp)
+        assertTrue(File(playerDir, "update").listFiles()!!.isEmpty())
         assertEquals(names, upgraded.playing())
         network.connected = true
         upgraded.agent.wake()
@@ -459,25 +461,27 @@ class LimitsTest : EndToEnd() {
         assertArrayEquals(apk, player.installs[0])
         assertEquals(0, app().getInt("installed"))
 
-        // The new build runs and says so; the file is no longer needed.
-        player.installedApp = sha
+        // Android replaces the running process when installing the APK.
+        player.close()
         network.cutAfter = Long.MAX_VALUE
-        player.agent.wake()
+        val upgraded = player().apply { installedApp = sha }
+        upgraded.agent.start()
         await("the CMS knows the build") { app().getInt("installed") == 1 }
-        await("the file is deleted") { File(playerDir, "update").list().orEmpty().isEmpty() }
+        await("the file is deleted before a long poll ends", 5) { File(playerDir, "update").listFiles()!!.isEmpty() }
 
         // A build that Android refuses is reported and not tried again.
         var attempts = 0
-        player.install = {
+        upgraded.install = {
             attempts++
             throw java.io.IOException("it is older than the installed version")
         }
         cms.offerApp(appZip(2))
         await("the reason reaches the CMS") { "it is older than the installed version" in cms.call("GET", "/api/devices/$id/events") }
         cms.default(cms.playlist("Loop", cms.upload(fixture("red-2s.mp4"))))
-        await("content still arrives") { player.playing() == listOf("red-2s.mp4") }
+        await("content still arrives") { upgraded.playing() == listOf("red-2s.mp4") }
         assertEquals(1, attempts)
         assertEquals(1, player.installs.size)
+        assertTrue(upgraded.installs.isEmpty())
     }
 
     @Test

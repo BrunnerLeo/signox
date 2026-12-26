@@ -291,6 +291,7 @@ class Agent(
     }
 
     private fun syncLoop(session: Session) {
+        clearInstalledUpdate(session)
         var failures = 0
         while (true) {
             session.check()
@@ -332,6 +333,20 @@ class Agent(
                 failures++
                 session.pause((delay * Random.nextDouble(0.75, 1.25)).toLong())
             }
+        }
+    }
+
+    /** Android starts a new process after installation. Release the verified
+     * APK before the first network request, even if the CMS is still offline.
+     * Keep interrupted downloads and previously refused offers intact. */
+    private fun clearInstalledUpdate(session: Session) {
+        val updates = updates ?: return
+        val offered = (pending ?: active)?.app?.sha256 ?: return
+        if (state.triedApp != offered || updates.installed() != offered) return
+        synchronized(content) {
+            session.check()
+            updates.store.retain(emptyList())
+            state.triedApp = null
         }
     }
 
