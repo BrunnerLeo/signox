@@ -20,6 +20,7 @@ commit=$(git rev-parse --verify HEAD)
 version=$(node -p "require('./web/package.json').version")
 grep -Fxq "    image: signox/cms:$version" compose.yaml || fail "Check the Compose image tag."
 test -s "docs/release-$version.md" || fail "Write the release notes first."
+python3 scripts/release_notes.py --guide docs/installation.md "$version"
 signing=${SIGNOX_SIGNING_PROPERTIES:-"$PWD/android/keystore.properties"}
 case "$signing" in /*) ;; *) signing="$PWD/android/$signing" ;; esac
 [ -f "$signing" ] || fail "Configure release signing before packaging."
@@ -110,8 +111,19 @@ The data directory holds the database and media. Back it up before updating.
 See docs/installation.md in the source archive for networking and TLS.
 END
 COPYFILE_DISABLE=1 tar -czf "$work/files/$cms.tar.gz" -C "$work" "$cms"
+# Exercise the exact CMS archive and the dashboard it contains. The smoke
+# test chooses a disposable data directory. Ignore deployment variables from
+# the caller and use a temporary loopback port.
+mkdir "$work/installed"
+tar -xzf "$work/files/$cms.tar.gz" -C "$work/installed"
+installed="$work/installed/$cms"
+port=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+env -i PATH="$PATH" SMOKE_PORT="$port" SIGNOX_SERVER_BINARY="$installed/signox-server" \
+    SIGNOX_SMOKE_WEB_DIR="$installed/web/dist" SIGNOX_FFMPEG=off "$src/scripts/smoke-test.sh" native
+mkdir -m 700 "$work/files/private"
+cp "$src/android/app/build/outputs/mapping/release/mapping.txt" "$work/files/private/"
 printf '%s\n' "$commit" > "$work/files/COMMIT"
-(cd "$work/files" && shasum -a 256 COMMIT *.apk *.tar.gz > SHA256SUMS && shasum -a 256 -c SHA256SUMS)
+(cd "$work/files" && shasum -a 256 COMMIT *.apk *.tar.gz private/mapping.txt > SHA256SUMS && shasum -a 256 -c SHA256SUMS)
 # Only these three files are intended for the public release.
 publish="$work/files/github"
 mkdir "$publish"

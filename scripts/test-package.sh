@@ -20,4 +20,6 @@ reject 'only one' env SIGNOX_FIRST_RELEASE=1 SIGNOX_PREVIOUS_APK=example.apk
 reject 'readable' env SIGNOX_PREVIOUS_APK="$work/missing.apk"
 reject 'SIGNOX_FIRST_RELEASE' env SIGNOX_FIRST_RELEASE=true
 python3 scripts/test-release-notes.py
+version=$(python3 -c 'import json; print(json.load(open("web/package.json"))["version"])')
+python3 scripts/release_notes.py --guide docs/installation.md "$version"
 echo "Release packaging configuration checks passed."

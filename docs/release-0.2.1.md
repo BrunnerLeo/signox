@@ -8,15 +8,21 @@ It uses the same database schema as 0.2.0 and accepts existing paired players.
 - The player retains its pairing code through a failed poll. A crash while
   playing a file temporarily skips that file, so the remaining clips can run.
   A storage read error pauses synchronization and preserves local media.
+  A slow download no longer delays recovery from a failed clip. Screen
+  readers announce connection changes and pairing codes.
 - The display overview uses a single request for schedule previews. Changing
-  an enabled switch preserves other operators' edits to a schedule. Upload
-  errors stay visible until dismissed.
+  an enabled switch preserves other operators' edits to a schedule.
+  The dashboard warns about conflicting changes to schedules, groups,
+  playlists, displays and settings. It checks file sizes before decoding or
+  uploading media and announces failed uploads.
 - The server checks video structure with bounded parsing and can repair
   damaged stored media when the same original is uploaded again.
 - Restore validates the archive and can recover an interrupted replacement.
-  Rotation checks new snapshots before removing older ones.
+  Backup retries once if content is removed during a copy. Rotation checks
+  new snapshots before removing older ones.
 - Release packaging builds an isolated copy of the selected commit and checks
-  the signing certificate, version code and release notes.
+  the signing certificate, version code and release notes. The native
+  deployment test runs against the unpacked CMS and dashboard.
 
 ## Upgrade
 
@@ -36,8 +42,8 @@ It uses the same database schema as 0.2.0 and accepts existing paired players.
 | --- | --- |
 | Package | `org.signox.player` |
 | Version | 0.2.1, version code **4** |
-| Size | 617,711 bytes |
-| APK SHA-256 | `98d90e8ef5fe5c3fb00b96d0e53b432876add615d8142c9a2e8767b057647330` |
+| Size | 618,039 bytes |
+| APK SHA-256 | `78dddf8e50818a2b27e864e5876cc1ba243463f81bad7098acf3f386f8376b38` |
 | Signing certificate SHA-256 | `f44674dafd789f1ba0b9d47878821cd142ce6f306cc93979a375cb5ed2a302d2` |
 
 Android determines whether the app can start automatically after a crash,

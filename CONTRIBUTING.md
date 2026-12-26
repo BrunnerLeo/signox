@@ -73,7 +73,9 @@ discriminating contributions and exclude their authors.
    `SIGNOX_SIGNING_PROPERTIES` for an external file. A relative keystore path
    is resolved beside that file. Keep the table in the release notes current
    with the version, code, byte count, APK hash and certificate digest.
-   The build fails on stale notes, a changed certificate or a reused code.
+   The build checks the installation guide, rejects stale notes, a changed
+   certificate or a reused code, and smoke tests the unpacked CMS and web
+   assets on a temporary loopback port.
    The direct-install APK omits the optional encrypted
    [Play Console dependency report](https://developer.android.com/build/dependencies#dependency-info)
    because its bytes changed between builds of identical sources. Runtime
@@ -86,7 +88,7 @@ discriminating contributions and exclude their authors.
    the current host CMS binary and dashboard, both APKs, a Git source archive,
    the commit ID and checksums in `dist/signox-<version>/`. Run
    `shasum -a 256 -c SHA256SUMS` there to check the files. Keep the R8 mapping
-   from `android/app/build/outputs/mapping/release/` privately for crash reports.
+   in the package's `private/` directory privately for crash reports.
    To keep packages separate, pass `dist/releases` as the script's first argument.
    Existing packages are never overwritten.
 6. Tag the tested commit as `v<version>`. Publish the three files from the

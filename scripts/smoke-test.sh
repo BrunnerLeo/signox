@@ -29,7 +29,7 @@ compose() {
     SIGNOX_BIND=127.0.0.1 SIGNOX_PORT=$port SIGNOX_BACKUP_DIR=${SIGNOX_SMOKE_BIND:-archives} \
     SIGNOX_ADMIN_USERNAME=admin SIGNOX_SECURE_COOKIES=false SIGNOX_MEMORY=$memory \
     docker compose --env-file "$work/empty.env" -p "$project" -f compose.yaml -f "$work/test.yaml" "$@"; }
-binary() { SIGNOX_LISTEN=127.0.0.1:$port SIGNOX_DATA_DIR=$data SIGNOX_WEB_DIR=$root/web/dist \
+binary() { SIGNOX_LISTEN=127.0.0.1:$port SIGNOX_DATA_DIR=$data SIGNOX_WEB_DIR=${SIGNOX_SMOKE_WEB_DIR:-$root/web/dist} \
     SIGNOX_ADMIN_PASSWORD=$password exec "${SIGNOX_SERVER_BINARY:-$root/target/release/signox-server}" "$@"; }
 
 if [ "$mode" != native ]; then
@@ -101,7 +101,14 @@ halt() { stop; ! curl -s -o /dev/null "$base/healthz" || fail "still running"; }
 
 step "start"; start || fail "start"; ready; ok
 step "health check command"; health || fail "unhealthy"; ok
-step "dashboard is served"; curl -sf "$base/" | grep -q '<title>Signox' || fail "no dashboard"; ok
+step "dashboard is served"
+curl -sf "$base/" -o "$work/index.html" && grep -q '<title>Signox' "$work/index.html" || fail "no dashboard"
+for ext in js css; do
+    asset=$(sed -n "s|.*\"\(/assets/[A-Za-z0-9_-]*\.$ext\)\".*|\1|p" "$work/index.html" | head -1)
+    [ -n "$asset" ] && curl -sf "$base$asset" -o "$work/$ext" && [ -s "$work/$ext" ] || fail "missing $ext"
+    if grep -q '<title>Signox' "$work/$ext"; then fail "$ext returned HTML"; fi
+done
+ok
 step "management needs a login"
 [ "$(curl -s -o /dev/null -w '%{http_code}' "$base/api/media")" = 401 ] || fail "not protected"; ok
 step "login"; json POST /api/session "{\"username\":\"admin\",\"password\":\"$password\"}" >/dev/null || fail login; ok

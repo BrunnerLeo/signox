@@ -6,6 +6,12 @@ import re
 import sys
 
 
+def verify_guide(guide, version):
+    instructions = re.findall(r"^adb install -r (signox-player-\S+\.apk)$", guide, re.MULTILINE)
+    if instructions != [f"signox-player-{version}-release.apk"] or f"](release-{version}.md)" not in guide:
+        raise ValueError(f"Update the player install command and release notes link in docs/installation.md for {version}")
+
+
 def verify(notes, apk, version, code, certificate):
     digest = sha256()
     with apk.open("rb") as binary:
@@ -24,8 +30,12 @@ def verify(notes, apk, version, code, certificate):
 
 
 if __name__ == "__main__":
-    notes, apk, version, code, certificate = sys.argv[1:]
     try:
-        verify(Path(notes).read_text(encoding="utf-8"), Path(apk), version, code, certificate)
+        if sys.argv[1] == "--guide":
+            _, _, guide, version = sys.argv
+            verify_guide(Path(guide).read_text(encoding="utf-8"), version)
+        else:
+            notes, apk, version, code, certificate = sys.argv[1:]
+            verify(Path(notes).read_text(encoding="utf-8"), Path(apk), version, code, certificate)
     except ValueError as error:
         sys.exit(str(error))
