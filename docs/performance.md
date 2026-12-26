@@ -39,6 +39,25 @@ quiet system.
   file cache. They show the cost of the software, not the speed of a network or
   disk.
 
+## Player
+
+Measured on 26 December 2026 with `scripts/device-test.py` in the Android
+emulator (Android TV 14, 1080p, 2 GB, 4 cores) on the same Mac. The release APK
+played 1080p videos and an image in a loop.
+
+| Measurement | 5 minutes, 3 videos | 1 minute, 2 videos |
+| --- | --- | --- |
+| Highest memory (PSS) | 27 MB | 28 MB |
+| Highest memory including shared pages (RSS) | 148 MB | 147 MB |
+| Processor time of the app | 6.6 % of one core | 6.1 % of one core |
+
+Memory stayed between 26 and 27 MB in all 20 samples of the longer run.
+
+**These are not values for a real display.** The emulator decodes video on the
+Mac, the decoder runs outside the measured process, and the test videos are
+simple pictures with a very low bit rate. Expect more memory for buffers with
+normal videos.
+
 ## Sizes
 
 | File | Bytes |
@@ -46,18 +65,17 @@ quiet system.
 | Server binary (macOS arm64, release) | 6,821,968 |
 | Dashboard JavaScript, gzip | about 18,400 |
 | Dashboard CSS, gzip | about 4,800 |
-| Player APK, release | 608,078 |
-| Player APK, debug | 3,873,015 |
+| Player APK, release | 608,250 |
+| Player APK, debug | 3,873,646 |
 
 ## Not measured
 
-- **The player on a device**: memory, processor use, dropped frames and start
-  time. Neither a device nor an emulator was available. To measure:
+- **The player on a real device**: memory, processor use, dropped frames and
+  hardware decoding. The following removes an installed Signox player from the
+  device, restarts the device and measures with your own videos:
 
   ```sh
-  adb shell dumpsys meminfo org.signox.player
-  adb shell top -n 1 -o PID,%CPU,RES,ARGS | grep signox
-  adb shell dumpsys media.metrics
+  python3 scripts/device-test.py <serial> --video a.mp4 --video b.mp4 --minutes 5
   ```
 
 - **The container** on Linux, including the image size. Use `docker stats` and

@@ -198,4 +198,5 @@ the clock of the display. The dashboard warns if it is wrong.
 ```sh
 scripts/smoke-test.sh docker    # isolated Compose project on port 18080
 scripts/smoke-test.sh native    # the local release binary
+python3 scripts/device-test.py <serial>   # the player; deletes its content and restarts the device
 ```

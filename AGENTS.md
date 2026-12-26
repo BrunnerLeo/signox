@@ -14,6 +14,7 @@ for the structure.
 | Run the CMS | `cargo run -p signox-server` (reads `SIGNOX_*`) |
 | Player tests, lint, APKs | `cd android && ./gradlew :core:test :app:testDebugUnitTest :app:lintRelease :app:assembleDebug :app:assembleRelease` |
 | Deployment test | `scripts/smoke-test.sh native` or `docker` |
+| Player on a device or emulator (resets the player, restarts the device) | `python3 scripts/device-test.py <serial>` |
 | Measurements | `cargo build --release && python3 scripts/measure.py` |
 
 `:core:test` starts `target/debug/signox-server`, so run `cargo build` before,

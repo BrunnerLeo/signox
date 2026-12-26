@@ -1,0 +1,319 @@
+#!/usr/bin/env python3
+"""Tests the player on an Android device or emulator against a real CMS.
+
+    python3 scripts/device-test.py [serial] [--apk path] [--no-reboot] [--shots folder]
+        [--video file ... --minutes 5]
+
+Checks what is really on the screen. WARNING: removes an installed Signox
+player with all its content from the device, and restarts the device.
+Needs adb, target/release/signox-server, web/dist and the videos of testdata.
+"""
+import argparse, http.client, json, os, re, struct, subprocess, sys, tempfile, time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+APP = "org.signox.player"
+args = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+args.add_argument("serial", nargs="?")
+args.add_argument("--apk", default=f"{ROOT}/android/app/build/outputs/apk/release/app-release.apk")
+args.add_argument("--no-reboot", action="store_true")
+args.add_argument("--shots", help="folder for screenshots")
+args.add_argument("--video", action="append", help="also measure with this file; can be repeated")
+args.add_argument("--minutes", type=float, default=1, help="duration of the measurement")
+args = args.parse_args()
+sdk = os.environ.get("ANDROID_HOME", os.path.expanduser("~/Library/Android/sdk"))
+ADB = [f"{sdk}/platform-tools/adb"] + (["-s", args.serial] if args.serial else [])
+PORT = 18090
+COLOURS = {"red": (200, 30, 30), "blue": (30, 60, 200), "green": (20, 140, 60), "black": (0, 0, 0)}
+failures = 0
+
+
+def adb(*command, check=True, raw=False):
+    p = subprocess.run(ADB + list(command), capture_output=True, timeout=120)
+    if check and p.returncode:
+        raise RuntimeError(f"adb {' '.join(command)}: {p.stderr.decode()}{p.stdout.decode()}")
+    return p.stdout if raw else p.stdout.decode(errors="replace").strip()
+
+
+def sh(command, check=False):
+    return adb("shell", command, check=check)
+
+
+class Screen:
+    def __init__(self):
+        data = adb("exec-out", "screencap", raw=True)
+        self.width, self.height = struct.unpack("<II", data[:8])
+        self.data = data[len(data) - self.width * self.height * 4:]
+
+    def at(self, x, y):
+        i = (int(y * (self.height - 1)) * self.width + int(x * (self.width - 1))) * 4
+        return tuple(self.data[i:i + 3])
+
+    def colour(self, x=0.5, y=0.15):
+        """The test videos have a plain background in the upper part."""
+        r = self.at(x, y)
+        name, distance = min(((n, max(abs(a - b) for a, b in zip(r, c))) for n, c in COLOURS.items()), key=lambda p: p[1])
+        return name if distance < 45 else str(r)
+
+
+def shot(name):
+    if args.shots:
+        os.makedirs(args.shots, exist_ok=True)
+        with open(f"{args.shots}/{name}.png", "wb") as f:
+            f.write(adb("exec-out", "screencap", "-p", raw=True))
+
+
+def check(name, passed, detail=""):
+    global failures
+    failures += not passed
+    print(f"{name:<54}{'ok' if passed else 'FAILED'}{f'  ({detail})' if detail else ''}", flush=True)
+    return passed
+
+
+def until(what, condition, seconds=30):
+    start = time.time()
+    while time.time() - start < seconds:
+        try:
+            value = condition()
+        except (RuntimeError, OSError):
+            value = None
+        if value:
+            check(what, True, f"{time.time() - start:.1f} s")
+            return value
+        time.sleep(0.2)
+    shot("failed-" + re.sub(r"\W+", "-", what))
+    check(what, False, f"not within {seconds} s, screen: {Screen().colour()}")
+    return None
+
+
+def texts():
+    """Visible texts by view id."""
+    sh("rm -f /sdcard/ui.xml; uiautomator dump /sdcard/ui.xml")
+    xml = sh("cat /sdcard/ui.xml")
+    return {i: t for t, i in re.findall(r'text="([^"]*)" resource-id="[^"]*:id/(\w+)"', xml)}
+
+
+def running():
+    return bool(sh(f"pidof {APP}"))
+
+
+def start_app():
+    sh(f"am start -W -n {APP}/.MainActivity", check=True)
+
+
+class Cms:
+    def __init__(self, folder):
+        self.env = dict(os.environ, SIGNOX_LISTEN=f"127.0.0.1:{PORT}", SIGNOX_DATA_DIR=f"{folder}/data",
+                        SIGNOX_ADMIN_PASSWORD=os.urandom(12).hex(), SIGNOX_WEB_DIR=f"{ROOT}/web/dist")
+        self.log = open(f"{folder}/log", "w")
+        self.cookie = ""
+        self.start()
+        body = {"username": "admin", "password": self.env["SIGNOX_ADMIN_PASSWORD"]}
+        self.call("POST", "/api/session", body)
+
+    def start(self):
+        self.process = subprocess.Popen([f"{ROOT}/target/release/signox-server"], env=self.env, stdout=self.log, stderr=self.log)
+        for _ in range(100):
+            try:
+                http.client.HTTPConnection("127.0.0.1", PORT).connect()
+                break
+            except OSError:
+                time.sleep(0.05)
+        adb("reverse", f"tcp:{PORT}", f"tcp:{PORT}")
+
+    def stop(self):
+        """Server and connection are gone."""
+        self.process.terminate()
+        self.process.wait()
+        adb("reverse", "--remove", f"tcp:{PORT}", check=False)
+
+    def call(self, method, path, body=None):
+        c = http.client.HTTPConnection("127.0.0.1", PORT)
+        data = body if isinstance(body, bytes) else json.dumps(body).encode() if body is not None else None
+        c.request(method, path, data, {"cookie": self.cookie, "x-signox-request": "1", "content-type": "application/json"})
+        reply = c.getresponse()
+        text = reply.read()
+        if reply.status >= 300:
+            raise RuntimeError(f"{method} {path}: {reply.status} {text.decode()}")
+        if cookie := reply.getheader("set-cookie"):
+            self.cookie = cookie.split(";")[0]
+        return json.loads(text) if text else None
+
+    def upload(self, name, data=None):
+        data = data or open(f"{ROOT}/testdata/media/{name}", "rb").read()
+        return self.call("POST", f"/api/media?name={name}", data)["id"]
+
+    def playlist(self, name, *media, id=None):
+        body = {"name": name, "items": [{"media_id": m, "duration_ms": 2000} if m in self.images else {"media_id": m} for m in media]}
+        return self.call("PUT" if id else "POST", "/api/playlists" + (f"/{id}" if id else ""), body) if id else \
+            self.call("POST", "/api/playlists", body)["id"]
+
+
+def colours(seconds):
+    """Colours in their order, and how many of the pictures were black."""
+    seen, black, count, end = [], 0, 0, time.time() + seconds
+    while time.time() < end:
+        c = Screen().colour()
+        count += 1
+        black += c == "black"
+        if not seen or seen[-1] != c:
+            seen.append(c)
+    return seen, black, count
+
+
+def cpu_ticks(pid):
+    fields = sh(f"cat /proc/{pid}/stat").rsplit(")", 1)[1].split()
+    return int(fields[11]) + int(fields[12])
+
+
+def measure(minutes):
+    """Memory and processor time of the app while it plays."""
+    pid = sh(f"pidof {APP}")
+    hz = int(sh("getconf CLK_TCK") or 100)
+    before, start, memory = cpu_ticks(pid), time.time(), []
+    while time.time() - start < minutes * 60:
+        time.sleep(15)
+        info = sh(f"dumpsys meminfo {APP}")
+        memory.append([int(re.search(rf"TOTAL {k}:\s+(\d+)", info)[1]) / 1024 for k in ("PSS", "RSS")])
+    used = (cpu_ticks(pid) - before) / hz / (time.time() - start) * 100
+    print("  PSS in MB every 15 s:", " ".join(f"{m[0]:.0f}" for m in memory))
+    print(f"  highest PSS {max(m[0] for m in memory):.0f} MB, highest RSS {max(m[1] for m in memory):.0f} MB, "
+          f"processor {used:.1f} % of one core")
+    check("the same process played all the time", sh(f"pidof {APP}") == pid)
+
+
+def test(cms):
+    print("Device:", sh("getprop ro.product.model"), "with Android", sh("getprop ro.build.version.release"))
+    adb("uninstall", APP, check=False)
+    adb("install", args.apk)
+    # As described in the installation guide; without it, Android blocks the
+    # start after booting and after a crash.
+    sh(f"appops set {APP} SYSTEM_ALERT_WINDOW allow; appops write-settings")
+    adb("logcat", "-c")
+    start_app()
+    until("the app asks for the server", lambda: "address" in texts())
+    shot("1-setup")
+    sh(f"input text localhost:{PORT}")
+    sh("input keyevent ENTER")
+    if "code" not in texts():
+        # The keyboard may cover the screen, or Enter may only have closed it.
+        sh("input keyevent DPAD_DOWN; input keyevent DPAD_CENTER")
+    code = until("a pairing code appears", lambda: re.sub(r"\s", "", texts().get("code", "")))
+    if not code:
+        return
+    shot("2-pairing")
+    check("no keyboard covers the code", "mInputShown=true" not in sh("dumpsys input_method"))
+    device = cms.call("POST", "/api/devices/pair", {"code": code, "name": "Test TV"})["id"]
+
+    red, blue = cms.upload("red-2s.mp4"), cms.upload("blue-3s.mp4")
+    green = cms.upload("green-2s.mp4")
+    image = cms.upload("poster.png")
+    cms.images = {image}
+    loop = cms.playlist("Loop", red, blue)
+    cms.call("PUT", "/api/settings", {"timezone": "UTC", "default_playlist_id": loop})
+    until("a video is on the screen", lambda: Screen().colour() in ("red", "blue"))
+    shot("3-video")
+    seen, black, count = colours(16)
+    check("both videos repeat in order", len(seen) >= 5 and set(seen) == {"red", "blue"}, " ".join(seen))
+    check("no black picture between videos", black == 0, f"{black} of {count} pictures")
+    until("the CMS shows the display playing", lambda: cms.call("GET", f"/api/devices/{device}")["in_sync"])
+
+    cms.playlist("Loop", red, image, blue, id=loop)
+    until("an image is on the screen", lambda: Screen().colour() not in ("red", "blue", "black"))
+    shot("4-image")
+    seen, black, count = colours(16)
+    check("videos and an image alternate", len(set(seen)) == 3, " ".join(seen))
+    check("no black picture around the image", black == 0, f"{black} of {count} pictures")
+
+    now = time.time()
+    local = lambda s: time.strftime("%Y-%m-%dT%H:%M", time.gmtime(s))
+    special = cms.playlist("Special", green)
+    schedule = cms.call("POST", "/api/schedules", {
+        "name": "Now", "playlist_id": special, "priority": 50, "enabled": True, "all_devices": True,
+        "rule": {"kind": "once", "start": local(now - 120), "end": local(now + 3600)}})["id"]
+    until("a schedule takes over", lambda: Screen().colour() == "green")
+    cms.call("DELETE", f"/api/schedules/{schedule}")
+    until("the default playlist returns", lambda: Screen().colour() == "red")
+
+    for degrees in (90, 0):
+        settings = {"name": "Test TV", "timezone": None, "default_playlist_id": None, "rotation": degrees, "volume": 100}
+        cms.playlist("Loop", red, id=loop)
+        cms.call("PUT", f"/api/devices/{device}", settings)
+        if degrees:
+            # 640x360 turned by a quarter fills only the middle of the screen.
+            until("the picture is turned", lambda: (s := Screen()).colour(0.5, 0.5) != "black" and s.colour(0.05, 0.15) == "black")
+            shot("5-turned")
+        else:
+            until("the picture is straight again", lambda: Screen().colour(0.05, 0.15) == "red")
+
+    # Valid structure, damaged pictures: the CMS cannot notice this.
+    data = bytearray(open(f"{ROOT}/testdata/media/blue-3s.mp4", "rb").read())
+    start = data.index(b"mdat")
+    # Skips the length and header of the first picture, which the CMS checks.
+    size = int.from_bytes(data[start - 4:start], "big")
+    if size == 1:
+        size = int.from_bytes(data[start + 4:start + 12], "big")
+    for i in range(start + 40, start - 4 + size):
+        data[i] = (data[i] * 7 + i) & 0xFF
+    broken = cms.upload("broken.mp4", bytes(data))
+    cms.playlist("Loop", broken, green, id=loop)
+    until("playback goes on past a broken video", lambda: Screen().colour() == "green", 60)
+    until("the CMS is told about the broken video",
+          lambda: "broken.mp4" in json.dumps(cms.call("GET", f"/api/devices/{device}/events")), 70)
+
+    cms.playlist("Loop", red, blue, id=loop)
+    until("the new playlist plays", lambda: Screen().colour() in ("red", "blue"))
+    until("the display is up to date", lambda: cms.call("GET", f"/api/devices/{device}")["in_sync"])
+
+    sh("input keyevent BACK")
+    until("the back key opens the menu", lambda: f"localhost:{PORT}" in texts().get("info", ""))
+    shot("6-menu")
+    sh("input keyevent DPAD_CENTER")
+    until("the menu closes with the remote control", lambda: "info" not in texts())
+
+    pid = sh(f"pidof {APP}")
+    cms.stop()
+    seen, black, count = colours(12)
+    check("playback continues without the CMS", set(seen) == {"red", "blue"} and not black, " ".join(seen))
+    sh(f"am force-stop {APP}")
+    start_app()
+    until("the app plays offline after a restart", lambda: Screen().colour() in ("red", "blue"))
+
+    sh(f"am crash {APP}")
+    until("the app ends in a crash", lambda: sh(f"pidof {APP}") != pid or not running(), 10)
+    until("the app returns after a crash", lambda: running() and Screen().colour() in ("red", "blue"), 90)
+
+    if not args.no_reboot:
+        boot = "cat /proc/sys/kernel/random/boot_id"
+        old = sh(boot)
+        adb("reboot")
+        until("the device restarts", lambda: sh(boot) not in ("", old) or None, 120)
+        until("Android is ready", lambda: sh("getprop sys.boot_completed") == "1", 180)
+        until("the app starts by itself and plays offline", lambda: Screen().colour() in ("red", "blue"), 90)
+        shot("7-after-boot")
+
+    cms.start()
+    cms.playlist("Loop", green, id=loop)
+    until("changes arrive when the CMS is back", lambda: Screen().colour() == "green", 90)
+    # The app reports its own crashes, so the one from above must arrive.
+    crashes = lambda: [e["message"] for e in cms.call("GET", f"/api/devices/{device}/events") if e["code"] == "crash"]
+    until("the crash is reported to the CMS", crashes, 70)
+    check("no other crash happened", all("shell-induced" in m for m in crashes()), f"{len(crashes())} reported")
+
+    if args.video:
+        media = [cms.upload(os.path.basename(f), open(f, "rb").read()) for f in args.video]
+        cms.playlist("Loop", *media, image, id=loop)
+        until("the videos for the measurement arrive", lambda: cms.call("GET", f"/api/devices/{device}")["in_sync"], 300)
+        time.sleep(10)
+        measure(args.minutes)
+    cms.call("DELETE", f"/api/devices/{device}/credential")
+    until("a revoked display shows a pairing code", lambda: texts().get("code"), 60)
+
+
+with tempfile.TemporaryDirectory() as folder:
+    cms = Cms(folder)
+    try:
+        test(cms)
+    finally:
+        cms.stop()
+print("All checks passed." if not failures else f"{failures} checks failed.")
+sys.exit(bool(failures))

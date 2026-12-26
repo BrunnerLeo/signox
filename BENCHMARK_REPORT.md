@@ -1,11 +1,10 @@
 # Benchmark report
 
-State of 25 December 2026, version 0.1.0. This report separates what was run
+State of 26 December 2026, version 0.1.0. This report separates what was run
 from what was not. It contains no self-assessment or score.
 
-**The most important gap:** the Android app was built and tested on the JVM,
-but never ran on an Android device or emulator, and the container was never
-built. Neither Docker, an emulator nor a device was available on the machine.
+**The most important gaps:** the Android app ran only in an emulator, never on a
+real device, and the container was never built, as Docker was not available.
 
 ## Completed functionality
 
@@ -24,8 +23,9 @@ hand in a browser against the real server.
 | Player | Pairing, synchronisation, resumed downloads, verification, switch only when complete | Tested against the real CMS |
 | Player | Offline schedules, reconnecting, restart from stored content | Tested against the real CMS |
 | Player | HTTPS with a confirmed certificate fingerprint | Tested on the JVM |
-| Player | Setup, messages, menu, images, rotation of the stage, skipping undecodable videos | Tested with Robolectric |
-| Player | Video through ExoPlayer, hardware decoding, start after boot, home app mode | Written and built; **video never seen on a screen** |
+| Player | Setup, messages, menu, images, rotation of the stage, skipping undecodable videos | Tested with Robolectric and in the emulator |
+| Player | Video loops, start after boot and after a crash, control by remote | Tested in the emulator |
+| Player | Decoding in the hardware of a display, home app mode | Written; **not tested** |
 | Deployment | Dockerfile, Compose files, backup script | Written; **container never run** |
 
 ## Incomplete functionality
@@ -42,12 +42,13 @@ hand in a browser against the real server.
 
 ## Time spent
 
-Start: 18:24:49 CET on 25 December 2026. The time of the last commit
-(`git log -1 --format=%cd`) marks the end.
+First part: 18:24:49 to 19:33:33 CET on 25 December 2026. The test in the
+emulator followed on 26 December from about 02:10, including two attempts to
+download it; the last commit (`git log -1 --format=%cd`) marks the end.
 
 ## Number of commits
 
-16 at the time of this report, including the one that adds it. Check with
+19 at the time of this report, including the one that adds it. Check with
 `git rev-list --count HEAD`. Nothing was pushed. No Git identity was configured
 on the machine, so the commits use the neutral `Signox Developer`, set only in
 this repository.
@@ -58,14 +59,22 @@ this repository.
 | --- | --- |
 | `cargo test --workspace` | 37 passed: 5 scheduling, 7 server units, 25 API and integration |
 | `npm test` | 7 passed |
-| `:core:test` (JVM) | 21 passed, with the real CMS as counterpart |
+| `:core:test` (JVM) | 22 passed, with the real CMS as counterpart |
 | `:app:testDebugUnitTest` (Robolectric, Android 9 and 14) | 18 passed: 9 tests on 2 versions |
 | `:app:lintRelease`, warnings as errors | No findings |
+| `scripts/device-test.py` with the release APK, Android TV 14 emulator | All checks passed, see below |
 | `scripts/smoke-test.sh native` | 13 of 13 checks passed |
-| `scripts/check.sh` in a fresh clone | Rust, web and Android passed; the release APK was also built there, unsigned as intended without the key |
+| `scripts/check.sh` in a fresh clone (25 December, before the last player fixes) | Rust, web and Android passed; the release APK was also built there, unsigned as intended without the key |
 | Built-in TLS: HTTPS request, HSTS, `__Host-` cookie, health check, stop | Worked, by hand with `curl` |
 | `scripts/backup.sh`: keeping the newest backups | Worked with a stand-in for the `docker` command |
 | `npm audit` | 0 vulnerabilities |
+
+The device test reads the real pixels of the screen. It covers setup, pairing,
+order of videos and images, no black picture among 78 samples (about two per
+second, so a shorter flash could be missed), schedules, rotation, a damaged
+video, the menu, playback without the CMS, restart of the app, crash, restart of
+the device without the CMS, later changes, and revocation. "Display over other
+apps" was allowed as the installation guide describes.
 
 Both schedulers (Rust and Kotlin) pass the same 624 cases, including daylight
 saving changes and overlaps. 600 of them come from the Rust implementation, so
@@ -84,15 +93,15 @@ Reliability cases from the task:
 | Overlapping schedules | Shared cases, `timeline_shows_overlaps_by_priority_in_the_display_timezone` |
 | Storage limits | `LimitsTest`, `StoresTest`, `uploads_respect_the_storage_reserve` |
 
-The crash is simulated inside the test process. The Android restart after a
-crash was not run.
+`InterruptionTest` simulates its crash inside the test process. The restart by
+Android after a crash was tested in the emulator.
 
 ## Tests that were not executed
 
-- Playback on an Android device or emulator, including hardware decoding, loops
-  without gaps, start after boot, remote control and TLS on Android.
-- The release APK as a running app. It is reduced by R8, which can cause faults
-  that debug builds do not have.
+- Anything on a real Android device, above all hardware decoding, dropped
+  frames, sound and videos with a normal bit rate.
+- Android versions other than 14 as a running system, and phones or tablets.
+- Home app mode, and TLS on Android (tested on the JVM only).
 - `docker build`, `docker compose up`, `scripts/smoke-test.sh docker`, and
   `scripts/backup.sh` with real Docker.
 - Any run on Linux. All results are from macOS on arm64.
@@ -113,10 +122,15 @@ crash was not run.
 
 No reproducible bug is open. Known risks:
 
-- The untested parts above. Tests on the JVM found two severe faults in
-  playback shortly before the end: images failed because ExoPlayer delivers
-  them on another thread, and videos without a decoder left the screen black.
-  Both are fixed and tested. More faults of this kind may appear on a device.
+- The untested parts above. Tests of the player found four faults that are now
+  fixed and covered by tests: images failed because ExoPlayer delivers them on
+  another thread; videos without a decoder left the screen black; on TVs the
+  keyboard stayed open over the pairing code and the content; crash reports were
+  lost if the device restarted before the CMS was back. Real devices may show
+  more.
+- If the app crashes within a minute of starting, its return took 54 seconds in
+  the emulator. The delay is intended, to avoid a fast loop of crashes. Later
+  crashes took 5 seconds.
 - Android may block the start after boot until "display over other apps" is
   allowed or the app is the home app. The menu offers both.
 
@@ -133,14 +147,20 @@ machine was busy with system tasks during the measurement.
 | 50 waiting displays | 30.0 MB, at most 0.01 s processor time in 15 s |
 | Upload of 1 GB | about 1.3 s processor time |
 
-Memory and processor use of the **player were not measured**.
+| Player (emulator, Android TV 14) | Value |
+| --- | --- |
+| Highest memory in 5 minutes | 27 MB PSS, 148 MB RSS |
+| Processor | 6.6 % of one core |
+
+The values of the player do not represent real displays: the emulator decodes
+video on the Mac, and the test videos have a very low bit rate.
 
 ## APK size
 
 | APK | Bytes |
 | --- | --- |
-| Release | 608,078 (0.6 MB) |
-| Debug | 3,873,015 (3.9 MB) |
+| Release | 608,250 (0.6 MB) |
+| Debug | 3,873,646 (3.9 MB) |
 
 Both are in `dist/` on the build machine, which is not part of the repository.
 To build them: `cd android && ./gradlew :app:assembleDebug :app:assembleRelease`.
