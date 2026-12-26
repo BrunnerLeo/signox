@@ -1,0 +1,10 @@
+Scheduling preview regression, 26 December 2026 UTC
+Debug test, same 501-rule input before and after the boundary sweep.
+
+Before
+501 overlapping schedules: 125752 playability checks in 2.792365667s
+test hidden_boundaries_do_not_rescan_every_schedule ... FAILED
+
+After
+501 overlapping schedules: 501 playability checks in 11.529834ms
+test hidden_boundaries_do_not_rescan_every_schedule ... ok

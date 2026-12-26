@@ -1,10 +1,55 @@
-# Signox 0.2.0 performance
+# Signox performance
+
+## 0.2.1 candidate
+
+### Server and scheduling
+
+On 26 December 2026 two runs of `scripts/measure.py` used the standard
+Cargo release build on an eight-core Apple M2 with 24 GiB of memory running
+macOS 27.3.1. A private CMS served a padded MP4 on loopback with a warm
+filesystem cache and conversion disabled. CPU is server process time.
+Sampling RSS at about 50 ms intervals can miss peaks. An idle reading
+of 0.00 s includes values below the clock's reporting resolution.
+
+| Measurement | [Run 1](verification/0.2.1/cms-run-1.txt) | [Run 2](verification/0.2.1/cms-run-2.txt) |
+| --- | ---: | ---: |
+| Start through first healthy response | 0.03 s | 0.03 s |
+| Initial RSS | 25.8 MiB | 25.8 MiB |
+| 1 GiB upload | 1,396 MiB/s | 1,360 MiB/s |
+| Upload CPU time / peak RSS | 1.02 s / 27.1 MiB | 1.03 s / 27.0 MiB |
+| 1 GiB download | 3,695 MiB/s | 3,641 MiB/s |
+| Download CPU time / peak RSS | 0.33 s / 27.4 MiB | 0.33 s / 27.5 MiB |
+| Five concurrent 1 GiB downloads in aggregate | 8,146 MiB/s | 8,607 MiB/s |
+| Concurrent CPU time / peak RSS | 2.13 s / 29.1 MiB | 1.75 s / 29.3 MiB |
+| 50 long polls for 15 s, CPU time / initial RSS | 0.00 s / 31.2 MiB | 0.00 s / 31.3 MiB |
+| Time for the update to reach all 50 connections | 15 ms | 13 ms |
+| Requests per second for a five-display list | 2,948 | 3,012 |
+| Final RSS | 32.9 MiB | 33.1 MiB |
+
+Five device credentials were reused across 50 connections. The display
+list used 5,000 sequential requests. These local rates do not predict LAN,
+TLS, storage or conversion throughput. The compressed dashboard bundles
+were 25.32 kB of JavaScript and 6.63 kB of CSS according to Vite.
+
+A [separate debug test](verification/0.2.1/timeline-comparison.txt) put
+one all-day winner above 500 overlapping weekly rules. The earlier preview
+checked playlist eligibility 125,752 times in 2.79 s. The revised preview
+made 501 checks in 11.53 ms on the same case. Timing varies by machine.
+The regression test guards the count.
+Run `cargo test -p signox-core hidden_boundaries -- --nocapture`.
+
+To repeat the CMS measurements, allow at least 3 GiB of free space and run
+`cargo build --locked --release && python3 scripts/measure.py` at the
+repository root. The script starts its own temporary server.
+The [review](review-0.2.1.md) includes artifact sizes and test conditions.
+
+## Signox 0.2.0 performance
 
 Measured on 26 December 2026 on an Apple M2 with 8 CPU cores and 24 GiB of
 memory, running macOS 27.3.1. These measurements cover the native release
 binary and the signed Android release APK, version code 3.
 
-## CMS
+### CMS
 
 Run these commands from the repository root. The script starts a private
 server with its own temporary database and a random administrator password.
@@ -46,7 +91,7 @@ python3 scripts/measure.py
   The optional FFmpeg variant serialises conversions and requires additional
   CPU, memory and temporary storage outside the server process.
 
-## Android player
+### Android player
 
 The Android TV 14 ARM64 emulator used a 1920 × 1080 display, 2 GiB of memory
 and four virtual CPUs. After a CMS upgrade from build 2 to build 3 the app
@@ -71,7 +116,7 @@ To repeat on a dedicated test device, substitute your serial and videos.
 python3 scripts/device-test.py SERIAL --offline-schedule --video a.mp4 --video b.mp4 --minutes 1
 ```
 
-## Artifact sizes
+### Artifact sizes
 
 | Artifact | Size |
 | --- | ---: |
