@@ -65,8 +65,8 @@ normal videos.
 | Server binary (macOS arm64, release) | 6,821,968 |
 | Dashboard JavaScript, gzip | about 18,400 |
 | Dashboard CSS, gzip | about 4,800 |
-| Player APK, release | 608,250 |
-| Player APK, debug | 3,873,646 |
+| Player APK, release | 612,671 |
+| Player APK, debug | 3,886,849 |
 
 ## Not measured
 

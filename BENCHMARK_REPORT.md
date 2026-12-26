@@ -48,8 +48,8 @@ download it; the last commit (`git log -1 --format=%cd`) marks the end.
 
 ## Number of commits
 
-19 at the time of this report, including the one that adds it. Check with
-`git rev-list --count HEAD`. Nothing was pushed. No Git identity was configured
+19 when this report was first written. Later commits prepared the publication and
+redesigned the dashboard; `git rev-list --count HEAD` gives the current number. Nothing was pushed. No Git identity was configured
 on the machine, so the commits use the neutral `Signox Developer`, set only in
 this repository.
 
@@ -58,7 +58,7 @@ this repository.
 | Test | Result |
 | --- | --- |
 | `cargo test --workspace` | 37 passed: 5 scheduling, 7 server units, 25 API and integration |
-| `npm test` | 7 passed |
+| `npm test` | 10 passed |
 | `:core:test` (JVM) | 22 passed, with the real CMS as counterpart |
 | `:app:testDebugUnitTest` (Robolectric, Android 9 and 14) | 18 passed: 9 tests on 2 versions |
 | `:app:lintRelease`, warnings as errors | No findings |
@@ -159,8 +159,8 @@ video on the Mac, and the test videos have a very low bit rate.
 
 | APK | Bytes |
 | --- | --- |
-| Release | 608,250 (0.6 MB) |
-| Debug | 3,873,646 (3.9 MB) |
+| Release | 612,671 (0.6 MB) |
+| Debug | 3,886,849 (3.9 MB) |
 
 Both are in `dist/` on the build machine, which is not part of the repository.
 To build them: `cd android && ./gradlew :app:assembleDebug :app:assembleRelease`.

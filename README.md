@@ -10,6 +10,21 @@ Self-hosted digital signage: a central CMS and a native Android player.
 Upload videos and images, arrange them in playlists, and assign them to
 displays by default or by schedule. No cloud service is involved.
 
+![Six displays with their current picture, their state and a time axis of what each one plays in the next 24 hours](docs/images/displays.png)
+
+| Schedules over a week | A playlist, drawn to scale |
+| --- | --- |
+| ![Five schedules on a week axis, sorted by priority](docs/images/schedules.png) | ![Three pictures whose width shows how long they stay](docs/images/playlist.png) |
+
+The pictures show demo content.
+
+## Status
+
+Version 0.1.0 is the first version. The player is tested in an Android TV 14
+emulator, **not yet on real displays**, and the container image has not been
+built yet. Try it on your own hardware before you rely on it, and
+[report what you find](CONTRIBUTING.md).
+
 ## Quick start
 
 ```sh
@@ -32,6 +47,9 @@ Details, HTTPS, backups and the APK: [docs/installation.md](docs/installation.md
 | [API](docs/api.md) | Management API and device API |
 | [Security](docs/security.md) | Protections and known limitations |
 | [Performance](docs/performance.md) | Measurements and how to repeat them |
+| [Contributing](CONTRIBUTING.md) | Reporting problems and proposing changes |
+| [Security policy](SECURITY.md) | Reporting a vulnerability in private |
+| [Changelog](CHANGELOG.md) | Changes per version |
 | [AGENTS.md](AGENTS.md) | Working on the code |
 | [BENCHMARK_REPORT.md](BENCHMARK_REPORT.md) | What was built, tested and not tested |
 
