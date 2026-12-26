@@ -13,6 +13,13 @@ It uses the same database schema as 0.2.0 and accepts existing paired players.
   stops playback even when storage cannot immediately save the pairing
   change. A failed server change preserves the current offline program.
   Screen readers announce connection changes and pairing codes.
+- Videos wait for a usable display surface after a cold start or rotation.
+  This fixes intermittent black frames observed on Android 15. When a
+  surface never arrives, the player retries and can advance to another clip.
+- Offline upgrades release the installer file after the running APK matches.
+  The player redacts old crash messages and keeps playback errors and saved
+  positions from crossing into a new pairing. A failed disconnect shows a
+  storage warning and lets the operator retry from the menu.
 - The display overview uses a single request for schedule previews. Changing
   an enabled switch preserves other operators' edits to a schedule.
   The dashboard warns about conflicting changes to schedules, groups,
@@ -55,8 +62,8 @@ It uses the same database schema as 0.2.0 and accepts existing paired players.
 | --- | --- |
 | Package | `org.signox.player` |
 | Version | 0.2.1, version code **4** |
-| Size | 618,791 bytes |
-| APK SHA-256 | `0d4d2ecc5873b656f43fb40df1f587397720a10bbee6b4061b0d270bc6ed001c` |
+| Size | 620,343 bytes |
+| APK SHA-256 | `ba68444545044eb5a70ba2f4d9b3cc3615511a5e9f2c97fa7fbfd1dee31ab96c` |
 | Signing certificate SHA-256 | `f44674dafd789f1ba0b9d47878821cd142ce6f306cc93979a375cb5ed2a302d2` |
 
 Android determines whether the app can start automatically after a crash,
