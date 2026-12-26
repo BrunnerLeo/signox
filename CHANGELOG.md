@@ -3,16 +3,36 @@
 This project follows [Semantic Versioning](https://semver.org). The device API
 stays compatible with players that are already installed.
 
-## 0.2.0 – release candidate
+## [0.2.0](docs/release-0.2.0.md) – 2026-12-26
 
-- Android version code 2 supports upgrades from locally signed builds with
-  version code 1. Keep the original signing key and back up the CMS before
-  upgrading.
-- Preserve the player PIN and alert settings when older clients save settings.
-- Fetch content before app updates and apply menu PIN changes immediately.
-- Only convert recognised video containers and avoid enlarging videos.
-- Add a device test for upgrades and offline schedule changes and a packaging
-  command for signed APKs, the native CMS, source and checksums.
+### Added
+
+- Pilot a player update on one display and promote the installed build to
+  the rest of the fleet. Track installed versions and stop pending offers.
+- Manage individual administrators, sign out other sessions and review the
+  latest 500 activity entries.
+- Search media by filename or playlist, filter by type and usage, sort by
+  size or name, and retry failed uploads.
+- Verify backups before restore, rotate dated backups as the container user,
+  and optionally load the initial password from a Compose secret.
+- Exercise the built dashboard in Chrome, both Docker images, HTTPS, IPv6
+  and Android upgrades with offline schedule changes in the test suite.
+
+### Fixed
+
+- The signed player uses version code 3 to update both earlier signed builds.
+  Pairing survives a restart. The player checks cached files before activating
+  new content and clears local state when the CMS confirms revocation.
+- New content takes precedence over app updates. A menu PIN change applies
+  immediately. Older clients saving settings preserve the PIN and alerts.
+- Reject malformed APK archives, recheck access during long operations and
+  invalidate stale app offers. The CMS wakes waiting players on media renames.
+- Limit video conversion to recognised containers, bound disk usage and
+  avoid enlarging low-resolution videos.
+- Keep the dashboard navigation visible on a 320-pixel screen and show
+  the displays covered by each group when editing a schedule.
+
+Back up the CMS before upgrading. The server migrates SQLite to schema 4.
 
 ## 0.1.0 – development builds
 

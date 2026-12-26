@@ -219,7 +219,16 @@ SIGNOX_DATA_DIR=/var/lib/signox target/release/signox-server
 
 ### Get the APK
 
-Build it (JDK 17 or newer and the Android SDK with platform 36 are required):
+Download the [signed Android APK](https://github.com/BrunnerLeo/signox/releases/download/v0.2.0/signox-player-0.2.0-release.apk)
+from [Signox 0.2.0](https://github.com/BrunnerLeo/signox/releases/tag/v0.2.0).
+It runs on Android 8 or later. To check the download, save the APK,
+`RELEASE_NOTES.md` and `SHA256SUMS` in the same folder and run
+`shasum -a 256 -c SHA256SUMS` or `sha256sum -c SHA256SUMS`.
+The [release notes](release-0.2.0.md) give the signing certificate fingerprint.
+
+### Build your own APK
+
+Use JDK 17 or newer and the Android SDK with platform 36.
 
 ```sh
 cd android
@@ -238,15 +247,18 @@ keyPassword=...
 
 Create the keystore once with
 `keytool -genkeypair -keystore keystore/release.keystore -alias signox -keyalg RSA -keysize 3072 -validity 10000`
-and keep it safe: Android accepts updates only with the same key.
+and keep it safe. A build signed with your own key cannot update a player
+installed from the public release. Keep a secure backup of your key and
+passwords if you distribute your own builds.
 
 ### Install and pair
 
 ```sh
-adb install app-release.apk
+adb install -r signox-player-0.2.0-release.apk
 ```
 
-or open the APK on the device and allow the installation from that source.
+Alternatively, open the APK on the device and allow the installation from
+that source. For local builds, substitute the name of your signed APK.
 
 1. Open Signox and enter the address of the server, e.g. `192.168.1.10`.
    Without a scheme and port, `http://` and `8080` are used.

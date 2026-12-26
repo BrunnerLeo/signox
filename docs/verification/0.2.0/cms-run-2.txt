@@ -1,0 +1,9 @@
+start until healthy (with admin creation)     0.03 s
+memory after start                            25.8 MiB
+upload of 1024 MiB                             866 MiB/s, 1.18 s CPU, peak 27.0 MiB
+1 parallel downloads of 1024 MiB              3050 MiB/s, 0.34 s CPU, peak 27.5 MiB
+5 parallel downloads of 1024 MiB              4937 MiB/s, 1.92 s CPU, peak 29.6 MiB
+50 open requests for 15 s                     0.01 s CPU, 31.6 MiB
+change reaches all 50 connections after          7 ms
+display list, sequential                      2709 requests/s, 268 µs CPU each
+memory at the end                             32.7 MiB

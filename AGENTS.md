@@ -7,18 +7,19 @@ for the structure.
 
 | Task | Command |
 | --- | --- |
-| All tests that need no device | `scripts/check.sh` |
+| Rust, dashboard and player suites | `scripts/check.sh` |
 | Rust tests | `cargo test` |
 | Dashboard | `cd web && npm ci && npm test && npm run build` |
 | Dashboard with live reload | `npm run dev` in `web`, with the CMS on port 8080 |
 | Responsive dashboard in Chrome | `cd web && npm run test:browser` after building the debug server and dashboard. Uses installed Chrome or `CHROME_BIN` |
 | Run the CMS | `cargo run -p signox-server` (reads `SIGNOX_*`) |
 | Player tests, lint, APKs | `cd android && ./gradlew :core:test :app:testDebugUnitTest :app:lintRelease :app:assembleDebug :app:assembleRelease` |
-| Deployment test | `scripts/smoke-test.sh native` or `docker` |
+| Deployment test | `scripts/smoke-test.sh native`, `docker` or `docker-ffmpeg` |
 | HTTPS, first password file and IPv6 | `python3 scripts/test-transport.py` with the release server or `SIGNOX_SERVER_BINARY` |
 | Player on a device or emulator (resets the player, restarts the device) | `python3 scripts/device-test.py <serial>` |
 | License texts, after a change of dependencies | `python3 scripts/licenses.py` |
 | Measurements | `cargo build --release && python3 scripts/measure.py` |
+| Reject an interrupted measurement | `SIGNOX_SERVER_BINARY=target/debug/signox-server python3 scripts/test-measure.py` |
 | Package a release | `SIGNOX_PREVIOUS_APK=path/to/previous.apk scripts/package.sh dist/releases` from a clean checkout |
 
 `:core:test` starts `target/debug/signox-server`, so run `cargo build` before,

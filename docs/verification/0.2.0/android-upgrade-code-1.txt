@@ -1,0 +1,43 @@
+Device: sdk_google_atv64_arm64 with Android 14
+the app asks for the server                           ok  (2.1 s)
+a pairing code appears                                ok  (2.0 s)
+no keyboard covers the code                           ok
+a video is on the screen                              ok  (2.2 s)
+only the test display is targeted                     ok
+the display installs the app that the CMS offers      ok  (2.9 s)
+promoting the pilot keeps the verified APK            ok
+the installed version is newer                        ok  (1 -> 3)
+questions that Android asked on the screen            ok  (none)
+the upgraded player keeps its playlist                ok  (0.5 s)
+both videos repeat in order                           ok  (blue red blue red blue red blue)
+no black picture between videos                       ok  (0 of 37 pictures)
+the CMS shows the display playing                     ok  (0.0 s)
+an image is on the screen                             ok  (3.0 s)
+videos and an image alternate                         ok  ((230, 170, 30) blue red (230, 170, 30) blue red (230, 170, 30) blue)
+no black picture around the image                     ok  (0 of 38 pictures)
+a schedule takes over                                 ok  (1.1 s)
+the default playlist returns                          ok  (1.2 s)
+the picture is turned                                 ok  (1.1 s)
+the picture is straight again                         ok  (0.4 s)
+playback goes on past a broken video                  ok  (1.2 s)
+the CMS is told about the broken video                ok  (0.0 s)
+the new playlist plays                                ok  (1.1 s)
+the display is up to date                             ok  (0.0 s)
+the back key opens the menu                           ok  (2.0 s)
+the menu closes with the remote control               ok  (2.2 s)
+the scheduled video plays before disconnect           ok  (3.9 s)
+the schedule is still active offline                  ok
+scheduled playback lasts until the boundary           ok
+the default returns on time offline                   ok  (3.0 s)
+playback continues without the CMS                    ok  (red blue red blue red blue)
+the app plays offline after a restart                 ok  (0.9 s)
+the app ends in a crash                               ok  (0.1 s)
+the app returns after a crash                         ok  (54.4 s)
+the device restarts                                   ok  (6.5 s)
+Android is ready                                      ok  (19.0 s)
+the app starts by itself and plays offline            ok  (18.6 s)
+changes arrive when the CMS is back                   ok  (9.2 s)
+the crash is reported to the CMS                      ok  (0.0 s)
+no other crash happened                               ok  (1 reported)
+a revoked display shows a pairing code                ok  (2.6 s)
+All checks passed.

@@ -208,7 +208,7 @@ its status.
 `POST /api/device/status` → `204`
 
 ```json
-{"app_version": "0.1.0", "os_version": "14", "revision": "…", "playback": "playing",
+{"app_version": "0.2.0", "os_version": "14", "revision": "…", "playback": "playing",
  "playlist_id": 1, "schedule_id": null, "media_id": 1,
  "cache_bytes": 61000, "free_bytes": 9000000000, "pending_bytes": 0,
  "sync_error": null, "clock_ms": 1767225600000,
