@@ -150,12 +150,14 @@ display stays with its old content and reports why.
 **Revocation.** Once the CMS confirms that the credential was revoked, the
 player stops playback and clears its cached content. If storage cannot yet
 save the unpaired connection, the player shows a warning and retries that
-local write even while offline. No further sync or status report needs the
-revoked token. A disconnected player cannot learn about a new revocation
-until it reaches the CMS.
+local write even while offline. The retry survives an activity restart in
+the same process. No further sync or status report needs the revoked token.
+A disconnected player cannot learn about a new revocation until it reaches
+the CMS.
 
 **Changing servers.** Saving a replacement connection must succeed before
-the player discards its old program and unsent events. A fresh connection
+the player discards its old program, sync errors, progress and unsent
+events. A fresh connection
 has neither a token nor a pending offer. If the process ends after saving
 it, startup completes cleanup before the next pairing.
 

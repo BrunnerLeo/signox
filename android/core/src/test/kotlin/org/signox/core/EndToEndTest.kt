@@ -248,6 +248,21 @@ class InterruptionTest : EndToEnd() {
 
 class LimitsTest : EndToEnd() {
     @Test
+    fun `a different server never inherits the previous sync error or progress`() {
+        val network = Network(cms.port).closing()
+        val player = player()
+        player.pairWith(cms, network.url)
+        network.connected = false
+        await("a failed request") { player.agent.sync.error != null }
+        player.agent.disconnect()
+        assertEquals(SyncState(), player.agent.sync)
+        val second = Cms(temp.newFolder("second")).closing().apply { start() }
+        val id = player.pairWith(second)
+        await("a report on the new server") { second.device(id).optJSONObject("status") != null }
+        assertTrue(second.device(id).getJSONObject("status").isNull("sync_error"))
+    }
+
+    @Test
     fun `a failed connection write can be retried without restarting the player`() {
         val player = player()
         player.agent.start()
@@ -361,6 +376,8 @@ class LimitsTest : EndToEnd() {
         assertNull(player.agent.active)
         assertEquals(0L, player.store.usedBytes())
         network.connected = false
+        player.agent.stop()
+        player.agent.start()
         assertTrue(blocked.delete())
         await("the credential is forgotten even offline", 5) {
             player.state.connection?.let { it.token == null && it.server == network.url } == true

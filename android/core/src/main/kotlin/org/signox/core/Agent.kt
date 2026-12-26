@@ -106,6 +106,11 @@ class Agent(
     @Volatile
     private var running: Session? = null
 
+    // Activity stops cancel network work, but they must not cancel a
+    // confirmed revocation that could not yet be written to storage.
+    @Volatile
+    private var unpairedToSave: Connection? = null
+
     private var playback = PlaybackState()
     private val events = ArrayDeque(state.events)
     private var reportDue = false
@@ -178,6 +183,8 @@ class Agent(
                 if (connection != null) state.connection = connection
                 forget()
                 if (connection == null) state.connection = null
+                unpairedToSave = null
+                phase = if (connection == null) Phase.NeedsServer else Phase.Pairing(null, null)
             }
             listener.onContent()
         } finally {
@@ -253,7 +260,7 @@ class Agent(
         check()
     }
 
-    private fun Session.set(phase: Phase) {
+    private fun Session.set(phase: Phase) = synchronized(content) {
         check()
         if (phase != this@Agent.phase) {
             this@Agent.phase = phase
@@ -261,9 +268,9 @@ class Agent(
         }
     }
 
-    private fun Session.set(sync: SyncState) {
+    private fun Session.set(sync: SyncState) = synchronized(content) {
         check()
-        if (sync == this@Agent.sync) return
+        if (sync == this@Agent.sync) return@synchronized
         val errorChanged = sync.error != this@Agent.sync.error
         this@Agent.sync = sync
         listener.onSync(sync)
@@ -277,6 +284,11 @@ class Agent(
         var failures = 0
         while (true) {
             session.check()
+            val unpaired = unpairedToSave
+            if (unpaired != null) {
+                persistRevocation(session, unpaired)
+                continue
+            }
             val connection = state.connection
             if (connection == null) {
                 session.set(Phase.NeedsServer)
@@ -349,30 +361,31 @@ class Agent(
     private fun revoked(session: Session, connection: Connection) {
         synchronized(content) {
             session.check()
+            unpairedToSave = connection.copy(token = null, pairing = null)
             forget()
+            session.set(Phase.Pairing(null, null))
         }
-        session.set(Phase.Pairing(null, null))
-        session.set(SyncState())
         listener.onContent()
+    }
+
+    private fun persistRevocation(session: Session, unpaired: Connection) {
         // Never retry the revoked credential to find out what we already
         // know. The disk may recover while the CMS is still unreachable.
-        val unpaired = connection.copy(token = null)
-        while (true) {
-            try {
-                synchronized(content) {
-                    session.check()
-                    state.connection = unpaired
-                }
-                session.set(Phase.Pairing(null, null))
-                return
-            } catch (_: IOException) {
-                session.set(Phase.Pairing(null, "Cannot save the pairing change. Check the device storage."))
-                session.pause(timing.firstRetryMs)
+        try {
+            synchronized(content) {
+                session.check()
+                state.connection = unpaired
+                unpairedToSave = null
             }
+            session.set(Phase.Pairing(null, null))
+        } catch (_: IOException) {
+            session.set(Phase.Pairing(null, "Cannot save the pairing change. Check the device storage."))
+            session.pause(timing.firstRetryMs)
         }
     }
 
     private fun forget() {
+        sync = SyncState()
         state.triedApp = null
         active = null
         pending = null
@@ -532,8 +545,9 @@ class Agent(
         while (true) {
             session.check()
             val connection = state.connection
-            if (connection?.token != null && phase == Phase.Ready) {
+            if (connection?.token != null && phase == Phase.Ready && unpairedToSave == null) {
                 val (report, sent) = lock.withLock {
+                    session.check()
                     reportDue = false
                     statusReport() to events.toList()
                 }
