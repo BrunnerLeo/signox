@@ -273,6 +273,29 @@ test("a slow display poll can finish, report an error and recover on the next ti
     await page.getByRole("heading", { name: "No displays yet" }).waitFor();
     assert.equal(requests, 2);
     assert.equal(await error.count(), 0);
+
+    // A request which never returns should produce a warning, preserve
+    // the last wall and allow the next refresh to recover.
+    const stalled = Promise.withResolvers();
+    await page.route("**/api/devices", async (route) => {
+      await stalled.promise;
+      await route.continue();
+    }, { times: 1 });
+    const hung = page.waitForRequest("**/api/devices");
+    try {
+      await page.clock.fastForward(11_000);
+      await hung;
+      await page.clock.fastForward(31_000);
+      const stale = page.getByRole("alert").filter({ hasText: /took too long.*older information/i });
+      await stale.waitFor();
+      assert.ok(await page.getByRole("heading", { name: "No displays yet" }).isVisible());
+      const recovered = page.waitForResponse("**/api/devices");
+      await page.clock.fastForward(11_000);
+      await recovered;
+      await stale.waitFor({ state: "hidden" });
+    } finally {
+      stalled.resolve();
+    }
   }));
 
 test("activity navigation cannot reuse an old cursor while a page is loading", { timeout: 30_000 },
@@ -307,10 +330,19 @@ test("saving either settings form preserves the other draft and updates its revi
     await page.getByRole("link", { name: "Settings" }).click();
     const pin = field("PIN for the menu of the players (optional)");
     const minutes = field("Minutes without contact before the alert");
+    await pin.waitFor();
+    let extraReads = 0;
+    await page.route("**/api/settings", (route) => {
+      if (route.request().method() !== "GET") return route.continue();
+      extraReads++;
+      return route.fulfill({ status: 503, body: "temporarily unavailable" });
+    });
     const save = async (name) => {
-      const reloaded = page.waitForResponse((r) => r.url() === base + "/api/settings" && r.request().method() === "GET");
+      const saved = page.waitForResponse((r) => r.url() === base + "/api/settings" && r.request().method() === "PUT");
       await button(name).click();
-      const data = await (await reloaded).json();
+      const reply = await saved;
+      assert.ok(reply.ok(), name + " HTTP " + reply.status());
+      const data = await reply.json();
       await button(name).and(page.locator(':not([aria-busy="true"])')).waitFor();
       return data;
     };
@@ -322,6 +354,10 @@ test("saving either settings form preserves the other draft and updates its revi
     assert.equal((await save("Save settings")).menu_pin, "0420");
     assert.equal(await minutes.inputValue(), "10");
     assert.equal((await save("Save alerts")).alert_after_minutes, 10);
+    assert.equal(extraReads, 0);
+    const persisted = await (await page.request.get(base + "/api/settings")).json();
+    assert.equal(persisted.menu_pin, "0420");
+    assert.equal(persisted.alert_after_minutes, 10);
   }));
 
 test("a missing schedule target and empty weekday selection are announced", { timeout: 30_000 },

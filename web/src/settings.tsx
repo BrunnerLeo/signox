@@ -18,18 +18,7 @@ export function SettingsPage({ username }: { username: string }) {
       <Await of={loaded}>
         {({ settings, playlists, overview: o }) => (
           <div class="settings">
-            {/* Reset only the changed form. Its sibling keeps its draft and receives the new revision. */}
-            <Defaults
-              key={JSON.stringify([settings.timezone, settings.default_playlist_id, settings.menu_pin])}
-              settings={settings}
-              playlists={playlists}
-              onSaved={loaded.reload}
-            />
-            <Alerts
-              key={JSON.stringify([settings.alert_webhook_url, settings.alert_after_minutes])}
-              settings={settings}
-              onSaved={loaded.reload}
-            />
+            <SettingsForms initial={settings} playlists={playlists} />
             <Updates />
             <Password />
             <Accounts />
@@ -65,15 +54,37 @@ export function SettingsPage({ username }: { username: string }) {
   );
 }
 
-function Defaults({ settings, playlists, onSaved }: { settings: Settings; playlists: PlaylistSummary[]; onSaved: () => Promise<void> }) {
+// A successful PUT already includes the new revision and both sets of
+// values. Keep the other draft mounted and avoid a second round trip.
+function SettingsForms({ initial, playlists }: { initial: Settings; playlists: PlaylistSummary[] }) {
+  const [settings, setSettings] = useState(initial);
+  return (
+    <>
+      <Defaults
+        key={JSON.stringify([settings.timezone, settings.default_playlist_id, settings.menu_pin])}
+        settings={settings}
+        playlists={playlists}
+        onSaved={setSettings}
+      />
+      <Alerts
+        key={JSON.stringify([settings.alert_webhook_url, settings.alert_after_minutes])}
+        settings={settings}
+        onSaved={setSettings}
+      />
+    </>
+  );
+}
+
+type SettingsForm = { settings: Settings; onSaved: (saved: Settings) => void };
+
+function Defaults({ settings, playlists, onSaved }: SettingsForm & { playlists: PlaylistSummary[] }) {
   const [input, setInput] = useState(settings);
   const form = useSubmit(async () => {
     // Only what this form shows, so that it does not undo what was saved
     // elsewhere in the meantime.
     const { timezone, default_playlist_id, menu_pin } = input;
-    await api.saveSettings({ timezone, default_playlist_id, menu_pin, revision: settings.revision });
+    onSaved(await api.saveSettings({ timezone, default_playlist_id, menu_pin, revision: settings.revision }));
     toast("Settings saved. Displays are updating.");
-    await onSaved();
   });
   return (
     <section>
@@ -131,15 +142,14 @@ function Defaults({ settings, playlists, onSaved }: { settings: Settings; playli
   );
 }
 
-function Alerts({ settings, onSaved }: { settings: Settings; onSaved: () => Promise<void> }) {
+function Alerts({ settings, onSaved }: SettingsForm) {
   const [url, setUrl] = useState(settings.alert_webhook_url ?? "");
   const [minutes, setMinutes] = useState(settings.alert_after_minutes);
   const [testing, setTesting] = useState(false);
   const changed = url.trim() !== (settings.alert_webhook_url ?? "") || minutes !== settings.alert_after_minutes;
   const form = useSubmit(async () => {
-    await api.saveSettings({ alert_webhook_url: url.trim() || null, alert_after_minutes: minutes, revision: settings.revision });
+    onSaved(await api.saveSettings({ alert_webhook_url: url.trim() || null, alert_after_minutes: minutes, revision: settings.revision }));
     toast(url.trim() ? "Alerts saved. Send a test message to check the address." : "Alerts switched off");
-    await onSaved();
   });
   const test = async () => {
     setTesting(true);

@@ -34,6 +34,12 @@ to its sessions. The same lock orders entries in the recent activity view.
 Only the actor, time, a fixed action label and an optional numeric ID are
 recorded. A trigger bounds the history at 500 entries.
 
+The dashboard waits for an outstanding poll before issuing another. A
+30-second deadline covers the headers and body of each API read. On a
+timeout it labels the last known data as stale and can retry on the next
+tick. Writes do not use that deadline. The settings editor uses the revision
+in the successful write response, so a separate refresh cannot lose it.
+
 **Media are named by their SHA-256** on the server and on the player. The name
 proves the content, cannot contain a path, and makes duplicates visible. The
 content behind a media id never changes, so caches never go stale.

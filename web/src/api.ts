@@ -194,20 +194,36 @@ export function toError(status: number, text: string): ApiError {
 }
 
 async function call<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
-  let response: Response;
   const file = body instanceof Blob;
+  // Bound dashboard reads through the last byte. A stalled poll must let
+  // the next tick retry. Never cancel a mutation whose outcome is unknown.
+  const read = method === "GET" ? new AbortController() : null;
+  const abort = () => read?.abort();
+  const timer = read ? setTimeout(abort, 30_000) : undefined;
+  if (signal?.aborted) abort();
+  else signal?.addEventListener("abort", abort, { once: true });
   try {
-    response = await fetch(`/api${path}`, {
+    const response = await fetch(`/api${path}`, {
       method,
-      signal,
+      signal: read?.signal ?? signal,
       headers: body === undefined || file ? HEADERS : { ...HEADERS, "content-type": "application/json" },
       body: body === undefined || file ? body : JSON.stringify(body),
     });
-  } catch {
+    if (!response.ok) throw responseError(response.status, await response.text());
+    return (response.status === 204 ? undefined : await response.json()) as T;
+  } catch (error) {
+    if (error instanceof ApiError) throw error;
+    if (read?.signal.aborted && !signal?.aborted) {
+      throw new ApiError(0, "timeout", "The server took too long to respond. Check the connection.");
+    }
+    if (error instanceof SyntaxError) {
+      throw new ApiError(0, "unexpected", "The server sent an unreadable response. Refresh the page.");
+    }
     throw new ApiError(0, "offline", "The server cannot be reached. Check the connection and try again.");
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", abort);
   }
-  if (!response.ok) throw responseError(response.status, await response.text());
-  return (response.status === 204 ? undefined : await response.json()) as T;
 }
 
 type User = { username: string };
