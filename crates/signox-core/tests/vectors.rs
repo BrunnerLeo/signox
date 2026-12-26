@@ -51,7 +51,7 @@ fn run(json: &str) -> usize {
 fn hand_written_vectors() {
     assert_eq!(
         run(include_str!("../../../testdata/schedule-vectors.json")),
-        24
+        25
     );
 }
 
@@ -148,6 +148,96 @@ fn timeline_covers_the_range_without_gaps_and_merges_equal_segments() {
     assert_eq!(segments[0].start_ms, from);
     assert_eq!(segments[2].end_ms, to);
     assert!(segments.windows(2).all(|w| w[0].end_ms == w[1].start_ms));
+}
+
+#[test]
+fn timeline_matches_independent_point_resolutions_even_across_coincident_boundaries() {
+    for (json, hours) in [
+        (
+            include_str!("../../../testdata/schedule-vectors.json"),
+            31 * 24,
+        ),
+        (
+            include_str!("../../../testdata/schedule-vectors-generated.json"),
+            48,
+        ),
+    ] {
+        let file: File = serde_json::from_str(json).unwrap();
+        for case in file.cases {
+            let tz = time_zone(&case.tz).unwrap();
+            let from = case.now.as_millisecond() - 3_600_000;
+            let to = from + hours * 3_600_000_i64;
+            let playable = |id| !case.unplayable.contains(&id);
+            let mut cursor = from;
+            let mut expected = Vec::<signox_core::Segment>::new();
+            while cursor < to {
+                let r = resolve(&case.schedules, case.default, &tz, cursor, playable);
+                let end = r.until_ms.unwrap_or(to).min(to);
+                if let Some(last) = expected.last_mut()
+                    && (last.schedule_id, last.playlist_id) == (r.schedule_id, r.playlist_id)
+                {
+                    last.end_ms = end;
+                } else {
+                    expected.push(signox_core::Segment {
+                        start_ms: cursor,
+                        end_ms: end,
+                        schedule_id: r.schedule_id,
+                        playlist_id: r.playlist_id,
+                    });
+                }
+                cursor = end;
+            }
+            for limit in [0, 1, 200] {
+                assert_eq!(
+                    timeline(
+                        &case.schedules,
+                        case.default,
+                        &tz,
+                        from,
+                        to,
+                        limit,
+                        playable
+                    ),
+                    expected[..expected.len().min(limit)],
+                    "{}",
+                    case.name
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn hidden_boundaries_do_not_rescan_every_schedule() {
+    let tz = time_zone("UTC").unwrap();
+    let from = "2026-03-02T00:00:00Z"
+        .parse::<Timestamp>()
+        .unwrap()
+        .as_millisecond();
+    let mut schedules = vec![weekly(1, 1, 100, "00:00", "00:00")];
+    for i in 1..=500 {
+        schedules.push(weekly(
+            i + 1,
+            2,
+            1,
+            &format!("{:02}:{:02}", i / 60, i % 60),
+            "23:59",
+        ));
+    }
+    let checks = std::cell::Cell::new(0);
+    let start = std::time::Instant::now();
+    let segments = timeline(&schedules, None, &tz, from, from + 86_400_000, 200, |_| {
+        checks.set(checks.get() + 1);
+        true
+    });
+    eprintln!(
+        "501 overlapping schedules: {} playability checks in {:?}",
+        checks.get(),
+        start.elapsed()
+    );
+    assert_eq!(segments.len(), 1);
+    assert_eq!(segments[0].playlist_id, Some(1));
+    assert!(checks.get() <= schedules.len());
 }
 
 #[test]

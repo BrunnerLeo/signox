@@ -1,4 +1,4 @@
-use std::fmt;
+use std::{collections::BTreeMap, fmt};
 
 use jiff::{
     Timestamp, ToSpan,
@@ -36,6 +36,14 @@ pub struct Schedule {
     pub playlist_id: i64,
     pub priority: i64,
     pub rule: Rule,
+}
+
+type Rank = (i64, i64, i64);
+
+impl Schedule {
+    fn rank(&self, start_ms: i64) -> Rank {
+        (self.priority, start_ms, self.id)
+    }
 }
 
 /// The outcome of evaluating all schedules at one instant.
@@ -292,7 +300,7 @@ pub fn resolve(
     };
     let today = tz.to_datetime(now).date();
     let mut until: Option<i64> = None;
-    let mut best: Option<((i64, i64, i64), i64)> = None;
+    let mut best: Option<(Rank, i64)> = None;
 
     for schedule in schedules {
         let Ok(rule) = schedule.rule.parse() else {
@@ -304,7 +312,7 @@ pub fn resolve(
                 until = Some(until.map_or(boundary, |u| u.min(boundary)));
             }
             if start <= now_ms && now_ms < end && playable(schedule.playlist_id) {
-                let rank = (schedule.priority, start, schedule.id);
+                let rank = schedule.rank(start);
                 if best.is_none_or(|(current, _)| rank > current) {
                     best = Some((rank, schedule.playlist_id));
                 }
@@ -327,7 +335,9 @@ pub fn resolve(
 }
 
 /// Lists what a display will show between two instants, merging neighbouring
-/// segments with the same outcome. Stops after `limit` segments.
+/// segments with the same outcome. Stops after `limit` segments. Playability
+/// is constant across the preview. Visit each relevant boundary once, even
+/// when hundreds of lower-priority windows never appear on screen.
 pub fn timeline(
     schedules: &[Schedule],
     default_playlist: Option<i64>,
@@ -338,29 +348,72 @@ pub fn timeline(
     playable: impl Fn(i64) -> bool,
 ) -> Vec<Segment> {
     let mut segments: Vec<Segment> = Vec::new();
+    if limit == 0 || from_ms >= to_ms {
+        return segments;
+    }
+    let default = default_playlist.filter(|&id| playable(id));
+    let rules: Vec<_> = schedules
+        .iter()
+        .filter_map(|s| Some((s, s.rule.parse().ok()?)))
+        .filter(|(s, _)| playable(s.playlist_id))
+        .collect();
+    // windows() includes yesterday through seven local days ahead. Sweep
+    // five elapsed days at a time to allow for offset changes, including a
+    // skipped civil day, and bound temporary storage for month-long plans.
+    const BATCH_MS: i64 = 5 * 86_400_000;
+    let mut events = Vec::new();
     let mut cursor = from_ms;
     while cursor < to_ms {
-        let r = resolve(schedules, default_playlist, tz, cursor, &playable);
-        let end = r.until_ms.unwrap_or(to_ms).min(to_ms);
-        match segments.last_mut() {
-            Some(last)
-                if last.schedule_id == r.schedule_id && last.playlist_id == r.playlist_id =>
+        let mut batch_end = to_ms;
+        if let Ok(now) = Timestamp::from_millisecond(cursor) {
+            batch_end = batch_end.min(cursor.saturating_add(BATCH_MS));
+            let today = tz.to_datetime(now).date();
+            for (s, rule) in &rules {
+                rule.windows(tz, today, |start, end| {
+                    if start < batch_end && end > cursor {
+                        let rank = s.rank(start);
+                        events.push((start.max(cursor), rank, Some(s.playlist_id)));
+                        if end < batch_end {
+                            events.push((end, rank, None));
+                        }
+                    }
+                });
+            }
+        }
+        events.sort_unstable();
+        let mut boundaries = events.drain(..).peekable();
+        let mut active = BTreeMap::new();
+        while cursor < batch_end {
+            while let Some((_, rank, playlist)) = boundaries.next_if(|e| e.0 == cursor) {
+                if let Some(id) = playlist {
+                    active.insert(rank, id);
+                } else {
+                    active.remove(&rank);
+                }
+            }
+            let end = boundaries.peek().map_or(batch_end, |e| e.0);
+            let (schedule_id, playlist_id) = active
+                .last_key_value()
+                .map_or((None, default), |(&(_, _, id), &list)| {
+                    (Some(id), Some(list))
+                });
+            if let Some(last) = segments.last_mut()
+                && (last.schedule_id, last.playlist_id) == (schedule_id, playlist_id)
             {
                 last.end_ms = end;
-            }
-            _ => {
+            } else {
                 if segments.len() == limit {
-                    break;
+                    return segments;
                 }
                 segments.push(Segment {
                     start_ms: cursor,
                     end_ms: end,
-                    schedule_id: r.schedule_id,
-                    playlist_id: r.playlist_id,
+                    schedule_id,
+                    playlist_id,
                 });
             }
+            cursor = end;
         }
-        cursor = end;
     }
     segments
 }

@@ -31,26 +31,36 @@ class Schedule internal constructor(
         val until: LocalDate?,
     ) : Rule
 
-    /** Every window that could contain now or be the next one. */
-    internal fun windows(zone: ZoneId, today: LocalDate): List<Pair<Long, Long>> {
-        // Skipped local times move forward by the gap, repeated ones use the
-        // first occurrence.
-        fun instant(local: LocalDateTime) = local.atZone(zone).toInstant().toEpochMilli()
-        val all = when (rule) {
-            is Once -> listOf(instant(rule.start) to instant(rule.end))
+    /** Visit the same windows as the server without a list of boxed pairs. */
+    internal fun windows(zone: ZoneId, today: LocalDate, visit: (Long, Long) -> Unit) {
+        fun emit(start: LocalDateTime, end: LocalDateTime) {
+            // Gaps move forward, repeated times use the first occurrence.
+            // A whole window can disappear during a spring transition.
+            val startMs = start.atZone(zone).toInstant().toEpochMilli()
+            val endMs = end.atZone(zone).toInstant().toEpochMilli()
+            if (startMs < endMs) visit(startMs, endMs)
+        }
+        when (rule) {
+            is Once -> emit(rule.start, rule.end)
             is Weekly -> {
                 val yesterday = today.minusDays(1)
                 val first = rule.from?.let { maxOf(it, yesterday) } ?: yesterday
-                (0L until 9L).map(first::plusDays)
-                    .filter { it.dayOfWeek.value in rule.days && (rule.until == null || it <= rule.until) }
-                    .map { day ->
-                        val endDay = if (rule.end <= rule.start) day.plusDays(1) else day
-                        instant(day.atTime(rule.start)) to instant(endDay.atTime(rule.end))
-                    }
+                for (offset in 0L until 9L) {
+                    val day = first.plusDays(offset)
+                    if (rule.until != null && day > rule.until) break
+                    if (day.dayOfWeek.value !in rule.days) continue
+                    val endDay = if (rule.end <= rule.start) day.plusDays(1) else day
+                    emit(day.atTime(rule.start), endDay.atTime(rule.end))
+                }
             }
         }
-        // A window can vanish completely in the gap of a DST change.
-        return all.filter { (start, end) -> start < end }
+    }
+
+    /** Same ordering as Schedule::rank in the CMS. */
+    internal fun outranks(start: Long, other: Schedule, otherStart: Long): Boolean = when {
+        priority != other.priority -> priority > other.priority
+        start != otherStart -> start > otherStart
+        else -> id > other.id
     }
 
     companion object {
@@ -114,14 +124,12 @@ fun resolve(
     var best: Schedule? = null
     var bestStart = 0L
     for (schedule in schedules) {
-        for ((start, end) in schedule.windows(zone, today)) {
+        schedule.windows(zone, today) { start, end ->
             val boundary = if (nowMs < start) start else end
             if (boundary > nowMs) until = minOf(until ?: boundary, boundary)
             if (nowMs in start until end && playable(schedule.playlistId)) {
                 val current = best
-                val wins = current == null ||
-                    compareValuesBy(schedule to start, current to bestStart, { it.first.priority }, { it.second }, { it.first.id }) > 0
-                if (wins) {
+                if (current == null || schedule.outranks(start, current, bestStart)) {
                     best = schedule
                     bestStart = start
                 }

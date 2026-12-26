@@ -1,6 +1,7 @@
 {
   "comment": "Hand-written scheduling cases. Executed by signox-core (Rust) and the Android player core (Kotlin). Instants are UTC.",
   "cases": [
+    {"name":"same instant closes a higher priority and opens two tied rules","tz":"Europe/Vienna","default":1,"schedules":[{"id":7,"playlist_id":70,"priority":90,"rule":{"kind":"once","start":"2026-03-29T01:00","end":"2026-03-29T03:30"}},{"id":9,"playlist_id":90,"priority":50,"rule":{"kind":"weekly","days":[7],"start_time":"02:30","end_time":"05:00"}},{"id":8,"playlist_id":80,"priority":50,"rule":{"kind":"once","start":"2026-03-29T03:30","end":"2026-03-29T04:30"}}],"now":"2026-03-29T01:30:00Z","schedule":9,"playlist":90,"until":"2026-03-29T02:30:00Z"},
     {"name": "no schedules uses the default", "tz": "UTC", "default": 1, "schedules": [], "now": "2026-03-02T10:00:00Z", "schedule": null, "playlist": 1, "until": null},
     {"name": "nothing configured", "tz": "UTC", "default": null, "schedules": [], "now": "2026-03-02T10:00:00Z", "schedule": null, "playlist": null, "until": null},
     {"name": "weekly window open", "tz": "UTC", "default": 1, "schedules": [{"id": 5, "playlist_id": 2, "priority": 10, "rule": {"kind": "weekly", "days": [1,2,3,4,5], "start_time": "09:00", "end_time": "17:00"}}], "now": "2026-03-02T10:00:00Z", "schedule": 5, "playlist": 2, "until": "2026-03-02T17:00:00Z"},
