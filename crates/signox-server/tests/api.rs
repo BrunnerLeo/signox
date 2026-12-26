@@ -332,12 +332,28 @@ async fn login_attempts_are_limited_per_address() {
             .unwrap();
         send(&cms.router, request)
     };
-    for _ in 0..5 {
-        attempt("10.0.0.1").await.expect(401);
+    // Send one burst. Waiting for five sequential Argon2 checks can take
+    // longer than the 12-second refill interval on a busy machine.
+    let (a, b, c, d, e, f, other) = tokio::join!(
+        attempt("10.0.0.1"),
+        attempt("10.0.0.1"),
+        attempt("10.0.0.1"),
+        attempt("10.0.0.1"),
+        attempt("10.0.0.1"),
+        attempt("10.0.0.1"),
+        attempt("10.0.0.2"),
+    );
+    let mut blocked = 0;
+    for reply in [a, b, c, d, e, f] {
+        if reply.status == StatusCode::TOO_MANY_REQUESTS {
+            blocked += 1;
+            assert!(reply.headers.contains_key("retry-after"));
+        } else {
+            reply.error(401, "bad_credentials");
+        }
     }
-    let blocked = attempt("10.0.0.1").await.expect(429);
-    assert!(blocked.headers.contains_key("retry-after"));
-    attempt("10.0.0.2").await.expect(401);
+    assert_eq!(blocked, 1);
+    other.error(401, "bad_credentials");
 }
 
 #[tokio::test]
