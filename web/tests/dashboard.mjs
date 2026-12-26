@@ -42,7 +42,7 @@ test("mobile navigation, media uploads, filtering and account controls", { timeo
   const password = randomBytes(20).toString("hex");
   const server = spawn(resolve(root, "target/debug/signox-server"), [], {
     env: { SIGNOX_LISTEN: address, SIGNOX_DATA_DIR: data, SIGNOX_WEB_DIR: resolve(root, "web/dist"),
-      SIGNOX_ADMIN_PASSWORD: password, SIGNOX_FFMPEG: "off" },
+      SIGNOX_ADMIN_PASSWORD: password, SIGNOX_FFMPEG: "off", SIGNOX_MAX_UPLOAD_MB: "1" },
     stdio: "ignore",
   });
   let browser;
@@ -65,8 +65,19 @@ test("mobile navigation, media uploads, filtering and account controls", { timeo
     await field("Username").fill("admin");
     await field("Password").fill(password);
     await button("Sign in").click();
+    const sent = [];
+    page.on("request", (r) => {
+      if (r.method() === "POST" && new URL(r.url()).pathname === "/api/media") sent.push(r.url());
+    });
+    await button("Upload files").setInputFiles({
+      name: "oversized.mp4", mimeType: "video/mp4", buffer: Buffer.alloc(1024 * 1024 + 1),
+    });
+    await page.getByRole("alert").filter({ hasText: /upload limit/i }).waitFor();
+    assert.deepEqual(sent, []);
+    await button("Dismiss oversized.mp4").click();
     await button("Upload files").setInputFiles(["poster.jpg", "red-2s.mp4"].map((n) => resolve(root, "testdata/media", n)));
     await page.getByText(/^2 files ·/).waitFor();
+    assert.equal(sent.length, 2);
     for (const width of [320, 375, 768, 1280]) await checkWidth(page, width);
     await field("Search files or playlists").fill("RED");
     await page.getByText(/^1 of 2 files/).waitFor();

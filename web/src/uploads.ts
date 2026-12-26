@@ -1,5 +1,6 @@
 import { useEffect, useState } from "preact/hooks";
-import { contentUrl, type Media, requestHeaders, responseError, thumbnailUrl } from "./api";
+import { api, contentUrl, type Media, requestHeaders, responseError, thumbnailUrl } from "./api";
+import { bytes } from "./format";
 
 export interface Upload {
   id: number;
@@ -22,6 +23,7 @@ let jobs: Job[] = [];
 let nextId = 1;
 let completed = 0;
 let running = false;
+let limitRequest: AbortController | undefined;
 const listeners = new Set<() => void>();
 const publish = () => listeners.forEach((listener) => listener());
 
@@ -70,6 +72,7 @@ export function dismissUpload(id: number): void {
 
 /** A queue belongs to the session that selected these local files. */
 export function clearUploads(): void {
+  limitRequest?.abort();
   const previous = jobs;
   jobs = [];
   previous.forEach((job) => job.cancel?.());
@@ -82,10 +85,28 @@ export const uploadsActive = () => jobs.some((j) => j.state !== "done" && j.stat
 async function run(): Promise<void> {
   if (running) return;
   running = true;
+  let limit: number | undefined;
   for (let job; (job = jobs.find((j) => j.state === "waiting")); ) {
     const current = job;
     try {
-      // Read the picture first, while the connection is still idle.
+      // Check one limit for the queue before allocating a decoder or handing
+      // a possibly very large file to XMLHttpRequest.
+      if (limit === undefined) {
+        const controller = new AbortController();
+        limitRequest = controller;
+        const timer = setTimeout(() => controller.abort(), 15_000);
+        try {
+          const overview = await api.overview(controller.signal);
+          if (!jobs.includes(current)) continue;
+          limit = overview.max_upload_bytes;
+        } finally {
+          clearTimeout(timer);
+          limitRequest = undefined;
+        }
+      }
+      if (current.file.size > limit) {
+        throw new Error(`The upload limit is ${bytes(limit)}. Choose a smaller file.`);
+      }
       let thumbnail = await makeThumbnail(current.file).catch(() => null);
       if (!jobs.includes(current)) continue;
       const media = await send(current);

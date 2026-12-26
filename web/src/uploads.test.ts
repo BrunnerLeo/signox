@@ -1,4 +1,4 @@
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { addUploads, clearUploads, dismissUpload, retryUpload, uploadsActive } from "./uploads";
 import { setSignedOutHandler } from "./api";
 
@@ -18,10 +18,41 @@ class Request {
 
 const file = new File(["video"], "screen.mp4", { type: "video/mp4" });
 
+beforeEach(() => {
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ max_upload_bytes: file.size })));
+});
+
 afterEach(() => {
+  clearUploads();
   setSignedOutHandler(() => {});
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   Request.pending = [];
+});
+
+test("the queue checks the server limit once before decoding or uploading", async () => {
+  vi.stubGlobal("XMLHttpRequest", Request);
+  const decode = vi.spyOn(URL, "createObjectURL");
+  const large = new File(["video!"], "large.mp4", { type: "video/mp4" });
+  addUploads([large, file]);
+  await vi.waitFor(() => expect(Request.pending).toHaveLength(1));
+  expect(fetch).toHaveBeenCalledOnce();
+  expect(decode).toHaveBeenCalledExactlyOnceWith(file);
+  Request.pending[0]!.onload();
+  await vi.waitFor(() => expect(uploadsActive()).toBe(false));
+  expect(Request.pending).toHaveLength(1);
+});
+
+test("clearing the session while checking the size prevents a late upload", async () => {
+  vi.stubGlobal("XMLHttpRequest", Request);
+  let resolve!: (response: Response) => void;
+  const promise = new Promise<Response>((done) => { resolve = done; });
+  vi.stubGlobal("fetch", () => promise);
+  addUploads([file]);
+  clearUploads();
+  resolve(Response.json({ max_upload_bytes: file.size }));
+  await new Promise((done) => setTimeout(done, 0));
+  expect(Request.pending).toHaveLength(0);
 });
 
 test("an expired session stops the queue before another account can send it", async () => {

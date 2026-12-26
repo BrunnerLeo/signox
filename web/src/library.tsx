@@ -48,7 +48,7 @@ function UploadRow({ upload }: { upload: Upload }) {
       <span class="grow">{upload.name}</span>
       {upload.state === "failed" ? (
         <>
-          <span class="bad">{upload.error}</span>
+          <span class="bad" role="alert"><span class="unseen">{upload.name} </span>{upload.error}</span>
           <Button label={`Retry upload of ${upload.name}`} onClick={() => retryUpload(upload.id)}>Retry</Button>
         </>
       ) : (

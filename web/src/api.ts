@@ -193,12 +193,13 @@ export function toError(status: number, text: string): ApiError {
   }
 }
 
-async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function call<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   let response: Response;
   const file = body instanceof Blob;
   try {
     response = await fetch(`/api${path}`, {
       method,
+      signal,
       headers: body === undefined || file ? HEADERS : { ...HEADERS, "content-type": "application/json" },
       body: body === undefined || file ? body : JSON.stringify(body),
     });
@@ -241,7 +242,7 @@ export const api = {
     call<void>("DELETE", `/admins/${id}`, { username, created_at, current_password }),
   activity: (before?: number) => call<Activity[]>("GET", before ? `/activity?before=${before}` : "/activity"),
 
-  overview: () => call<Overview>("GET", "/overview"),
+  overview: (signal?: AbortSignal) => call<Overview>("GET", "/overview", undefined, signal),
   settings: () => call<Settings>("GET", "/settings"),
   saveSettings: (input: Partial<Settings>) => call<Settings>("PUT", "/settings", input),
   testAlert: () => call<void>("POST", "/settings/alert-test"),
