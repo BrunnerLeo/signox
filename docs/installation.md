@@ -57,7 +57,8 @@ server, other videos are converted to H.264 (at most 1920×1080, or 1080×1920 f
 upright videos, never enlarged, 30 frames per second) while they are uploaded,
 instead of being refused. This applies to AVI, MOV, MKV, WMV, FLV, Ogg and
 MPEG files; a file that is damaged or cut off is refused as before. One conversion runs
-at a time, limited to an hour.
+at a time, limited to an hour. Both the original and the converted file must
+fit the upload limit. Allow disk space for both files plus the storage reserve.
 
 The default image has no ffmpeg. Build the variant with it and give it more
 memory, e.g. `SIGNOX_MEMORY=1g` in `.env`:

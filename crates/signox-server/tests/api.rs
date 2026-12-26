@@ -1839,6 +1839,33 @@ fn stand_in(dir: &Path, script: &str) -> std::path::PathBuf {
 
 #[cfg(unix)]
 #[tokio::test]
+async fn converted_files_obey_the_upload_limit_even_if_the_source_is_small() {
+    let scripts = TempDir::new().unwrap();
+    let ffmpeg = stand_in(
+        scripts.path(),
+        &format!(
+            "cp '{}/../../testdata/media/red-2s.mp4' \"$last\"",
+            env!("CARGO_MANIFEST_DIR")
+        ),
+    );
+    let cms = Cms::with(|config| {
+        config.ffmpeg = Some(ffmpeg);
+        config.max_upload_bytes = 1024;
+    })
+    .await;
+    let avi = b"RIFF\x10\0\0\0AVI LIST\0\0\0\0 a short file".to_vec();
+    cms.upload("old.avi", avi).await.error(413, "too_large");
+    assert_eq!(cms.get("/api/media").await.json(), json!([]));
+    assert_eq!(
+        std::fs::read_dir(cms.dir.path().join("data/tmp"))
+            .unwrap()
+            .count(),
+        0
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
 async fn videos_that_do_not_play_are_converted_when_ffmpeg_is_there() {
     let avi = || b"RIFF\x10\0\0\0AVI LIST\0\0\0\0 a video that Android cannot play".to_vec();
     let scripts = TempDir::new().unwrap();

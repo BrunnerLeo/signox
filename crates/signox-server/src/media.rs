@@ -205,22 +205,14 @@ pub async fn upload(
             .await
             .map_err(ApiError::internal)??;
         if let Some(format) = format {
-            // The result is at most as large as the original in nearly all cases.
-            if app.free_bytes()?.0 < size.saturating_add(app.config.min_free_bytes) {
-                return Err(ApiError::new(
-                    StatusCode::INSUFFICIENT_STORAGE,
-                    "storage_full",
-                    "The server does not have enough free storage to convert this file.",
-                ));
-            }
             let result = TempFile(app.config.data_dir.join("tmp").join(secret()));
-            convert::to_mp4(ffmpeg, format, &temp.0, &result.0)
+            convert::to_mp4(&app, ffmpeg, format, &temp.0, &result.0)
                 .await
-                .map_err(|reason| {
-                    unsupported(format!(
-                        "{} Converting it did not work either: {reason}",
-                        problem.message
-                    ))
+                .map_err(|mut error| {
+                    if error.code == "unsupported_media" {
+                        error.message = format!("{} {}", problem.message, error.message);
+                    }
+                    error
                 })?;
             let path = result.0.clone();
             let checked = tokio::task::spawn_blocking(move || {
