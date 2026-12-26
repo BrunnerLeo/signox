@@ -405,6 +405,7 @@ class Agent(
         }
         try {
             if (!updates.store.checkCached(file)) updates.store.download(file) { offset, consume ->
+                session.check()
                 client.downloadApp(token, offset) { start, input -> consume(start, input.guarded(session)) }
             }
             session.check()

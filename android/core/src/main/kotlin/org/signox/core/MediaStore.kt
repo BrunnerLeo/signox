@@ -48,6 +48,11 @@ class MediaStore(
     // changed on disk needs a hash check before activating a replacement.
     // Avoid re-reading unchanged videos for every change or network retry.
     private val checked = ConcurrentHashMap<String, Long>()
+    // At most one writer owns a .part file. Never hold the publication lock
+    // (this) while waiting for the network. A disconnect can cancel this
+    // transfer immediately without allowing a second writer to reuse its path.
+    private val writer = Any()
+    @Volatile private var incoming: String? = null
 
     fun checkCached(media: Media): Boolean {
         if (!has(media)) return false
@@ -64,8 +69,23 @@ class MediaStore(
      * Downloads a file, continuing an earlier attempt. [fetch] gets an offset
      * and a consumer for the real start position and the data.
      */
-    @Synchronized
-    fun download(media: Media, fetch: (offset: Long, consume: (Long, InputStream) -> Unit) -> Unit) {
+    fun download(media: Media, fetch: (offset: Long, consume: (Long, InputStream) -> Unit) -> Unit) = synchronized(writer) {
+        synchronized(this) { incoming = media.sha256 }
+        try {
+            transfer(media, fetch)
+        } finally {
+            synchronized(this) {
+                if (incoming == null) partial(media).delete()
+                incoming = null
+            }
+        }
+    }
+
+    private fun requireCurrent(media: Media) {
+        if (incoming != media.sha256) throw IOException("The download was cancelled")
+    }
+
+    private fun transfer(media: Media, fetch: (Long, (Long, InputStream) -> Unit) -> Unit) {
         val part = partial(media)
         if (part.length() > media.size) part.delete()
         val needed = media.size - part.length()
@@ -88,19 +108,27 @@ class MediaStore(
             part.delete()
             throw CorruptDownloadException(media.name)
         }
-        if (!part.renameTo(file(media))) throw IOException("Cannot store ${media.name}")
-        checked[media.sha256] = file(media).lastModified()
+        synchronized(this) {
+            requireCurrent(media)
+            if (!part.renameTo(file(media))) throw IOException("Cannot store ${media.name}")
+            checked[media.sha256] = file(media).lastModified()
+        }
     }
 
     private fun append(part: File, start: Long, input: InputStream, media: Media, digest: MessageDigest) {
         // Hash what is already there, then continue with the new data, so that
         // the whole file is covered with a single pass over the network data.
         if (start > 0) digest.update(part, start)
-        FileOutputStream(part, start > 0).use { out ->
+        val stream = synchronized(this) {
+            requireCurrent(media)
+            FileOutputStream(part, start > 0)
+        }
+        stream.use { out ->
             val buffer = ByteArray(BUFFER)
             var position = start
             while (true) {
                 val n = input.read(buffer)
+                requireCurrent(media)
                 if (n < 0) break
                 position += n
                 if (position > media.size) {
@@ -134,11 +162,11 @@ class MediaStore(
         return intact
     }
 
-    /** Serialized with download, including the final rename. Only called
-     * by worker threads, so changing CMS cannot leave an old transfer behind. */
+    /** Invalidate an unwanted writer under the same lock as publication. */
     @Synchronized
     fun retain(keep: Collection<Media>) {
         val names = keep.mapTo(HashSet()) { it.sha256 }
+        if (incoming !in names) incoming = null
         checked.keys.retainAll(names)
         for (file in dir.listFiles().orEmpty()) {
             if (file.name.removeSuffix(PARTIAL) !in names) file.delete()
