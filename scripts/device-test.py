@@ -8,7 +8,8 @@ Checks what is really on the screen. WARNING: removes an installed Signox
 player with all its content from the device, and restarts the device.
 Needs adb, target/release/signox-server, web/dist and the videos of testdata.
 """
-import argparse, http.client, json, os, re, socket, subprocess, sys, tempfile, time
+import argparse, hashlib, http.client, json, os, re, socket, subprocess, sys, tempfile, time
+from zipfile import BadZipFile, ZipFile
 from device_frame import Frame
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -28,6 +29,17 @@ args.add_argument("--minutes", type=float, default=1, help="duration of the meas
 args = args.parse_args()
 if args.offline_upgrade and not args.upgrade_from:
     sys.exit("--offline-upgrade requires --upgrade-from")
+# Check every input before starting a server or removing the existing player.
+for apk in (args.apk, args.upgrade_from, args.update_apk):
+    if apk is not None:
+        try:
+            with ZipFile(apk) as archive:
+                if not all(archive.getinfo(name).file_size for name in ("AndroidManifest.xml", "classes.dex")):
+                    raise BadZipFile()
+        except (OSError, KeyError, BadZipFile):
+            sys.exit(f"Missing or invalid player APK: {apk}")
+with open(args.apk, "rb") as candidate:
+    expected_hash = hashlib.sha256(candidate.read()).hexdigest()
 if args.large_image and not os.path.isfile(args.large_image):
     sys.exit("--large-image needs a PNG file")
 if args.video and (not 0 < args.minutes < float("inf") or any(not os.path.isfile(f) for f in args.video)):
@@ -192,10 +204,13 @@ def measure(minutes):
     check("the same process played all the time", sh(f"pidof {APP}") == pid)
 
 
+def version_code():
+    return int(re.search(r"versionCode=(\d+)", sh(f"dumpsys package {APP}"))[1])
+
+
 def update(cms, apk, device):
     """Test a single-display offer and promote the installed build."""
-    version = lambda: re.search(r"versionCode=(\d+)", sh(f"dumpsys package {APP}")).group(1)
-    before = version()
+    before = version_code()
     # On a real display a person allows this on the screen, once.
     sh(f"appops set {APP} REQUEST_INSTALL_PACKAGES allow")
     offer = cms.call("PUT", f"/api/player-app?name=update.apk&pilot_device_id={device}", open(apk, "rb").read())
@@ -226,7 +241,8 @@ def update(cms, apk, device):
         promoted = cms.call("POST", "/api/player-app/promote", {"revision": offer["revision"]})
         check("promoting the pilot keeps the verified APK",
               promoted["pilot_device_id"] is None and promoted["sha256"] == offer["sha256"])
-    check("the installed version is newer", int(version()) > int(before), f"{before} -> {version()}")
+    after = version_code()
+    check("the installed version is newer", after > before, f"{before} -> {after}")
     check("questions that Android asked on the screen", True, ", ".join(asked) or "none")
 
 
@@ -266,7 +282,10 @@ def test(cms):
     if args.upgrade_from:
         if args.offline_upgrade:
             cms.stop()
+            before = version_code()
             adb("install", "-r", args.apk)
+            after = version_code()
+            check("the offline install upgraded the player", after > before, f"{before} -> {after}")
         else:
             update(cms, args.apk, device)
             cms.stop()
@@ -282,6 +301,10 @@ def test(cms):
     check("both videos repeat in order", len(seen) >= 5 and set(seen) == {"red", "blue"}, " ".join(seen))
     check("no black frames in sampled video transitions", black == 0, sample)
     until("the CMS shows the display playing", lambda: cms.call("GET", f"/api/devices/{device}")["in_sync"])
+    def installed_hash():
+        return (cms.call("GET", f"/api/devices/{device}")["status"] or {}).get("app_sha256")
+    if until("the installed player reports the tested APK hash", lambda: installed_hash() == expected_hash, 70):
+        print("  APK SHA-256:", expected_hash)
 
     cms.playlist("Loop", red, image, blue, id=loop)
     until("an image is on the screen", lambda: Screen().colour() == "poster")
