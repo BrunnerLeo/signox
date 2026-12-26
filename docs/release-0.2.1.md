@@ -15,6 +15,8 @@ It uses the same database schema as 0.2.0 and accepts existing paired players.
   The dashboard warns about conflicting changes to schedules, groups,
   playlists, displays and settings. It checks file sizes before decoding or
   uploading media and announces failed uploads.
+- A busy calendar processes each boundary in order without rechecking every
+  schedule at each change. The player avoids building lists of time windows.
 - The server checks video structure with bounded parsing and can repair
   damaged stored media when the same original is uploaded again.
 - Restore validates the archive and can recover an interrupted replacement.
@@ -42,8 +44,8 @@ It uses the same database schema as 0.2.0 and accepts existing paired players.
 | --- | --- |
 | Package | `org.signox.player` |
 | Version | 0.2.1, version code **4** |
-| Size | 618,039 bytes |
-| APK SHA-256 | `78dddf8e50818a2b27e864e5876cc1ba243463f81bad7098acf3f386f8376b38` |
+| Size | 617,795 bytes |
+| APK SHA-256 | `2a5dfc3edec7ee8f48b9205e7ed14b61ba7de97397a8ff15a3e6af27c6be2c8b` |
 | Signing certificate SHA-256 | `f44674dafd789f1ba0b9d47878821cd142ce6f306cc93979a375cb5ed2a302d2` |
 
 Android determines whether the app can start automatically after a crash,
