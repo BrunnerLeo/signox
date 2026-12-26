@@ -2286,10 +2286,22 @@ async fn rotation_keeps_the_newest_valid_snapshots_and_skips_unrelated_directori
     let data = &cms.app.config.data_dir;
     let root = TempDir::new().unwrap();
     let snapshot = |n: u32| root.path().join(format!("signox-20261226-{n:06}"));
+    let staging = |c: &str| {
+        root.path()
+            .join(format!("signox-20261226-000000.partial-{}", c.repeat(64)))
+    };
+    let owned = staging("a");
+    let unrelated = staging("b");
+    std::fs::create_dir(&owned).unwrap();
+    std::fs::write(owned.join(".signox-rotation-v1"), []).unwrap();
+    std::fs::create_dir(&unrelated).unwrap();
+    std::fs::write(unrelated.join("keep"), "mine").unwrap();
     std::fs::create_dir(snapshot(0)).unwrap();
     assert!(backup::rotate(data, &snapshot(1), 0).is_err());
     assert!(backup::rotate(data, &root.path().join("custom"), 1).is_err());
     backup::rotate(data, &snapshot(1), 2).unwrap();
+    assert!(!owned.exists());
+    assert_eq!(std::fs::read(unrelated.join("keep")).unwrap(), b"mine");
     backup::rotate(data, &snapshot(2), 2).unwrap();
     assert!(backup::rotate(data, &snapshot(2), 1).is_err());
     assert!(snapshot(1).exists());

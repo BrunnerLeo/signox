@@ -7,7 +7,7 @@ use std::{fs, path::Path};
 use rusqlite::Connection;
 use rustix::fs::{FlockOperation, flock};
 
-use super::{Db, Outcome, Staging, at, lock_data_dir, process_files, regular_file};
+use super::{Db, Outcome, Staging, at, lock_data_dir, process_files, regular_file, sync};
 use crate::util::{now_ms, secret};
 
 const PENDING: &str = ".signox-restore-pending";
@@ -48,12 +48,6 @@ fn present(path: &Path) -> Outcome<bool> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
         Err(e) => Err(at(path)(e)),
     }
-}
-
-fn sync(path: &Path) -> Outcome<()> {
-    fs::File::open(path)
-        .and_then(|f| f.sync_all())
-        .map_err(at(path))
 }
 
 fn move_path(from: &Path, to: &Path) -> Outcome<()> {

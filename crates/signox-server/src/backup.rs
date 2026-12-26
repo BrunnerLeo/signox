@@ -25,6 +25,20 @@ use crate::{
 };
 
 type Outcome<T> = Result<T, String>;
+const ROTATING: &str = ".signox-rotation-v1";
+
+fn sync(path: &Path) -> Outcome<()> {
+    fs::File::open(path)
+        .and_then(|f| f.sync_all())
+        .map_err(at(path))
+}
+
+fn parent_of(target: &Path) -> &Path {
+    target
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
+}
 
 fn at<E: std::fmt::Display>(path: &Path) -> impl Fn(E) -> String + '_ {
     move |e| format!("{}: {e}", path.display())
@@ -160,9 +174,7 @@ fn process_files(from: &Path, target: Option<&Path>) -> Outcome<usize> {
             if let Some(to) = target {
                 let path = to.join("thumbs").join(&thumb);
                 fs::write(&path, bytes).map_err(at(&path))?;
-                fs::File::open(&path)
-                    .and_then(|f| f.sync_all())
-                    .map_err(at(&path))?;
+                sync(&path)?;
             }
         }
     }
@@ -206,11 +218,18 @@ fn player_app(db: &Path) -> Outcome<Option<PlayerApp>> {
 
 /// Writes a backup into a new directory. The server may be running.
 pub fn create(data_dir: &Path, target: &Path) -> Outcome<usize> {
+    snapshot(data_dir, target, false)
+}
+
+fn snapshot(data_dir: &Path, target: &Path, rotating: bool) -> Outcome<usize> {
     let _guard = online_access(data_dir)?;
-    if target.exists() {
+    if target.try_exists().map_err(at(target))? || target.is_symlink() {
         return Err(format!("{} already exists", target.display()));
     }
     let partial = Staging::new(target)?;
+    if rotating {
+        fs::File::create(partial.0.join(ROTATING)).map_err(at(&partial.0))?;
+    }
     let source = data_dir.join("signox.db");
     let copy = partial.0.join("signox.db");
     Connection::open_with_flags(&source, OpenFlags::SQLITE_OPEN_READ_WRITE)
@@ -228,7 +247,22 @@ pub fn create(data_dir: &Path, target: &Path) -> Outcome<usize> {
         .map_err(at(&copy))?;
 
     let count = process_files(data_dir, Some(&partial.0))?;
+    // Rotation may remove the previous snapshot immediately after this call.
+    // Flush directory entries as well as file contents before returning.
+    sync(&copy)?;
+    for sub in ["media", "thumbs", "app"] {
+        let path = partial.0.join(sub);
+        if path.try_exists().map_err(at(&path))? {
+            sync(&path)?;
+        }
+    }
+    sync(&partial.0)?;
     fs::rename(&partial.0, target).map_err(at(target))?;
+    if rotating {
+        fs::remove_file(target.join(ROTATING)).map_err(at(target))?;
+        sync(target)?;
+    }
+    sync(parent_of(target))?;
     Ok(count)
 }
 
@@ -280,21 +314,27 @@ pub fn rotate(data: &Path, target: &Path, keep: usize) -> Outcome<usize> {
             "Use a positive retention count and a signox-YYYYMMDD-HHMMSS backup name.".into(),
         );
     }
-    let root = target
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
+    let root = parent_of(target);
     let _lock = lock_data_dir(root)?;
-    let count = create(data, target)?;
+    let count = snapshot(data, target, true)?;
     let mut previous = Vec::new();
     for entry in fs::read_dir(root).map_err(at(root))? {
         let entry = entry.map_err(at(root))?;
         let path = entry.path();
-        if entry.file_type().map_err(at(&path))?.is_dir()
-            && entry
-                .file_name()
-                .to_str()
-                .is_some_and(|s| timestamp(s) && s < name)
+        if !entry.file_type().map_err(at(&path))?.is_dir() {
+            continue;
+        }
+        let filename = entry.file_name();
+        let Some(s) = filename.to_str() else { continue };
+        // Only rotations use the marker and all of them hold the root lock.
+        // A manual backup can still be writing to a similar-looking directory.
+        if s.split_once(".partial-")
+            .is_some_and(|(stamp, suffix)| timestamp(stamp) && is_hex_256(suffix))
+            && regular_file(&path.join(ROTATING)) == Ok(0)
+        {
+            fs::remove_dir_all(&path).map_err(at(&path))?;
+        } else if timestamp(s)
+            && s < name
             && path.join("signox.db").is_file()
             && path.join("media").is_dir()
         {
@@ -305,5 +345,6 @@ pub fn rotate(data: &Path, target: &Path, keep: usize) -> Outcome<usize> {
     for path in previous.iter().rev().skip(keep - 1) {
         fs::remove_dir_all(path).map_err(at(path))?;
     }
+    sync(root)?;
     Ok(count)
 }

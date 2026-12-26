@@ -148,7 +148,9 @@ scripts/backup.sh             # writes backups/signox-<time>, keeps the last 14
 
 Rotation runs as user 10001 in the container. Run the script from an account
 with access to Docker. Pass a positive retention count as its first argument.
-It only prunes older timestamped snapshots after the new backup succeeds.
+It flushes files and directories before pruning older timestamped snapshots.
+Successful rotations also clear private, marked staging directories left by
+interrupted rotations. Manual backups are never treated as abandoned staging.
 
 To check a snapshot without stopping the server or restoring data, substitute
 your backup name below. The command checks SQLite integrity, the expected
