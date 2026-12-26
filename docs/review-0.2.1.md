@@ -73,6 +73,18 @@ found no local account paths or owner names.
 
 ## Playback investigations
 
+The signed build passed all 225 checks across the four host-graphics
+emulator runs below. Each log includes the exact APK digest, screen sample
+counts and timings. The two TV tests used a CMS pilot and promotion.
+The phone tests installed the update while the CMS was stopped.
+
+| Test device | Checks passed | Screens sampled | Black samples |
+| --- | ---: | ---: | ---: |
+| [Android 8 phone](verification/0.2.1/android-26-phone.txt) | 52 | 502 | 0 |
+| [Android TV 14](verification/0.2.1/android-34-tv.txt) | 59 | 219 | 0 |
+| [Android 15 phone](verification/0.2.1/android-35-phone.txt) | 55 | 235 | 0 |
+| [Android TV 16](verification/0.2.1/android-36-tv.txt) | 59 | 181 | 0 |
+
 ### Intermittent black output on Android 15
 
 Three runs of a superseded candidate failed during the offline upgrade
@@ -107,7 +119,8 @@ playback, the new playlist and the pairing code after revocation. The crash
 report and new media status reached the CMS. The [system logs](verification/0.2.1/android-35-system-ui.txt)
 explain why the playback and resource figures from that run are excluded.
 The host was under heavy load. That observation alone does not establish
-the cause.
+the cause. A repeat with the same signed APK and the original timeouts
+passed all 55 checks, including visible playback after a reboot.
 
 The test now reports a blocking dialog without printing window titles. The
 screen check still fails when the content is hidden. On POSIX, new captures
