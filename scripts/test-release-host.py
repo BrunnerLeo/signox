@@ -21,17 +21,43 @@ class NativePackage(unittest.TestCase):
         env["CARGO_ENCODED_RUSTFLAGS"] = "-C\x1flink-arg=with space"
         self.assertEqual(flags(Path("/src"), env).split("\x1f")[:2], ["-C", "link-arg=with space"])
 
-    def test_rejects_an_embedded_build_directory(self):
+    def test_remaps_only_the_build_inputs_and_preserves_a_locked_build(self):
+        with TemporaryDirectory() as work, patch("release_host.subprocess.run") as run:
+            root = Path(work)
+            binary = root / "target/release/signox-server"
+            binary.parent.mkdir(parents=True)
+            source = root / "alias"
+            source.symlink_to(root, target_is_directory=True)
+            remapped = b"/build/source/src/main.rs\0/build/cargo/registry/src/lib.rs\0/build/home/files/data"
+            with patch.object(Path, "cwd", return_value=source), \
+                    patch.dict(os.environ, HOME="/home", CARGO_HOME="/cargo", CARGO_BUILD_JOBS="2"):
+                binary.write_bytes(remapped)
+                build()
+                run.assert_called_once()
+                args, options = run.call_args
+                self.assertEqual(args[0], ["cargo", "build", "--locked", "--release", "-j", "2"])
+                self.assertTrue(options["check"])
+                self.assertEqual(options["env"]["CARGO_TARGET_DIR"], str(source / "target"))
+                encoded = options["env"]["CARGO_ENCODED_RUSTFLAGS"].split("\x1f")
+                for path, target in [(source, "source"), (source.resolve(), "source"),
+                                     ("/home", "home"), ("/cargo", "cargo")]:
+                    with self.subTest(path=path):
+                        self.assertIn(f"--remap-path-prefix={path}=/build/{target}", encoded)
+                        binary.write_bytes(remapped + b"\0" + os.fsencode(path) + b"/private/data")
+                        with self.assertRaisesRegex(ValueError, "local build path"):
+                            build()
+
+    def test_a_home_named_build_does_not_hide_unmapped_siblings(self):
         with TemporaryDirectory() as work, patch("release_host.subprocess.run"):
             root = Path(work)
             binary = root / "target/release/signox-server"
             binary.parent.mkdir(parents=True)
-            with patch.object(Path, "cwd", return_value=root):
-                binary.write_bytes(os.fsencode(root / "src/main.rs"))
+            with patch.object(Path, "cwd", return_value=root), patch.dict(os.environ, HOME="/build"):
+                binary.write_bytes(b"/build/home/project.rs\0/build/source/main.rs")
+                build()
+                binary.write_bytes(b"/build/home/project.rs\0/build/other/main.rs")
                 with self.assertRaisesRegex(ValueError, "local build path"):
                     build()
-                binary.write_bytes(b"/build/source/src/main.rs")
-                build()
 
     def test_archive_has_neutral_owners_and_a_stable_timestamp(self):
         with TemporaryDirectory() as work:

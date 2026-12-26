@@ -3,6 +3,7 @@ import gzip
 import mmap
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tarfile
@@ -32,11 +33,18 @@ def build():
                CARGO_TARGET_DIR=str(source / "target"))
     subprocess.run(["cargo", "build", "--locked", "--release", "-j", env.get("CARGO_BUILD_JOBS") or "2"],
                    env=env, check=True)
+    # Match the entire remapped prefix first. For example, /cargo/ inside
+    # /build/cargo/ is safe even when the builder sets CARGO_HOME=/cargo.
+    # Keep scanning for any original path elsewhere in the binary.
+    paths = list(build_paths(source, env))
+    aliases = {os.fsencode(target + "/") for _, target in paths}
+    local = {os.fsencode(path + "/") for path, _ in paths} - aliases
+    prefixes = sorted(aliases | local, key=len, reverse=True)
+    pattern = re.compile(b"|".join(map(re.escape, prefixes)))
     with (source / "target/release/signox-server").open("rb") as binary:
         with mmap.mmap(binary.fileno(), 0, access=mmap.ACCESS_READ) as data:
-            for path, target in build_paths(source, env):
-                if path != target and data.find(os.fsencode(path + "/")) >= 0:
-                    raise ValueError("The CMS binary still contains a local build path")
+            if any(match.group() in local for match in pattern.finditer(data)):
+                raise ValueError("The CMS binary still contains a local build path")
 
 
 def archive(folder, target, epoch):
