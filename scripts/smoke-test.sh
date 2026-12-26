@@ -117,6 +117,13 @@ device -C - -o "$work/video" "$base/api/device/media/$a"
 cmp "$work/video" testdata/media/red-2s.mp4 || fail different; ok
 step "backup while running"
 if [ "$mode" != native ]; then compose exec -T cms /signox-server backup $backups/one >/dev/null; else run backup $backups/one; fi || fail backup; ok
+step "verify backup before restore"
+if [ "$mode" != native ]; then
+    compose exec -T cms /signox-server verify-backup "$backups/one" >/dev/null
+else
+    run verify-backup "$backups/one"
+fi || fail verify
+ok
 step "restart keeps the data"; halt; start; ready
 device -o /dev/null "$base/api/device/manifest" || fail "pairing lost"; ok
 step "restore brings back deleted content"

@@ -125,8 +125,17 @@ the APK for the players, each file verified by its SHA-256. The CMS keeps runnin
 scripts/backup.sh             # writes backups/signox-<time>, keeps the last 14
 ```
 
-The script must run as root to delete old backups, because they belong to user
-10001.
+Rotation runs as user 10001 in the container. Run the script from an account
+with access to Docker. Pass a positive retention count as its first argument.
+It only prunes older timestamped snapshots after the new backup succeeds.
+
+To check a snapshot without stopping the server or restoring data, substitute
+your backup name below. The command checks SQLite integrity, schema version,
+references and SHA-256 for media and the APK.
+
+```sh
+docker compose exec -T cms /signox-server verify-backup /backups/signox-20260101-030000
+```
 
 Backups contain password hashes, hashes of device credentials and all media.
 Store them accordingly, and copy them to another machine.

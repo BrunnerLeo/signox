@@ -1137,7 +1137,9 @@ async fn backups_restore_completely_and_reject_damage() {
         .unwrap()
         .unwrap()
         .path();
+    assert_eq!(backup::verify(&saved).unwrap(), 1);
     std::fs::write(&file, "damaged").unwrap();
+    assert!(backup::verify(&saved).unwrap_err().contains("damaged"));
     let fresh = TempDir::new().unwrap();
     assert!(
         backup::restore(fresh.path(), &saved, false)
@@ -1638,6 +1640,7 @@ async fn an_uploaded_app_is_offered_to_the_players_and_survives_a_backup() {
         .unwrap()
         .path();
     std::fs::write(file, "damaged").unwrap();
+    assert!(backup::verify(&saved).unwrap_err().contains("damaged"));
     assert!(
         backup::restore(TempDir::new().unwrap().path(), &saved, false)
             .unwrap_err()
@@ -1825,4 +1828,49 @@ async fn real_ffmpeg_converts_avi_without_upscaling() {
     assert_eq!(media["codec"], "avc1");
     assert_eq!(media["width"], 320);
     assert_eq!(media["height"], 180);
+}
+
+#[tokio::test]
+async fn backup_does_not_remove_existing_staging_directories_or_replace_with_a_newer_database() {
+    let cms = Cms::new().await;
+    let base = TempDir::new().unwrap();
+    let path = base.path().join("archive");
+    let other = base.path().join("archive.partial");
+    std::fs::create_dir(&other).unwrap();
+    std::fs::write(other.join("keep"), "original").unwrap();
+    backup::create(&cms.app.config.data_dir, &path).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(other.join("keep")).unwrap(),
+        "original"
+    );
+
+    let data = base.path().join("destination");
+    backup::restore(&data, &path, false).unwrap();
+    let original = std::fs::read(data.join("signox.db")).unwrap();
+    rusqlite::Connection::open(path.join("signox.db"))
+        .unwrap()
+        .pragma_update(None, "user_version", 100_000)
+        .unwrap();
+    assert!(backup::restore(&data, &path, true).is_err());
+    assert_eq!(std::fs::read(data.join("signox.db")).unwrap(), original);
+}
+
+#[tokio::test]
+async fn rotation_keeps_the_newest_valid_snapshots_and_skips_unrelated_directories() {
+    let cms = Cms::new().await;
+    let data = &cms.app.config.data_dir;
+    let root = TempDir::new().unwrap();
+    let snapshot = |n: u32| root.path().join(format!("signox-20261226-{n:06}"));
+    std::fs::create_dir(snapshot(0)).unwrap();
+    assert!(backup::rotate(data, &snapshot(1), 0).is_err());
+    assert!(backup::rotate(data, &root.path().join("custom"), 1).is_err());
+    backup::rotate(data, &snapshot(1), 2).unwrap();
+    backup::rotate(data, &snapshot(2), 2).unwrap();
+    assert!(backup::rotate(data, &snapshot(2), 1).is_err());
+    assert!(snapshot(1).exists());
+    backup::rotate(data, &snapshot(3), 2).unwrap();
+    assert!(snapshot(0).exists());
+    assert!(!snapshot(1).exists());
+    assert_eq!(backup::verify(&snapshot(2)).unwrap(), 0);
+    assert_eq!(backup::verify(&snapshot(3)).unwrap(), 0);
 }

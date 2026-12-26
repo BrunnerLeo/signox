@@ -24,7 +24,8 @@ Usage: signox-server [COMMAND]
 Commands:
   serve                          Run the server (default)
   healthcheck                    Exit with 0 if the local server is healthy
-  backup <DIR>                   Write a backup to a new directory
+  backup <DIR> [--keep N]        Write a backup, optionally rotating dated snapshots
+  verify-backup <DIR>            Check a backup without restoring it
   restore <DIR> [--replace]      Restore a backup while the server is stopped
   set-password <USER>            Read a password from standard input and set it
 
@@ -40,6 +41,17 @@ fn main() -> ExitCode {
             let files = backup::create(&c.data_dir, Path::new(dir))?;
             println!("Backup with {files} media files written to {dir}");
             Ok(())
+        }),
+        ["backup", dir, "--keep", keep] => config().and_then(|c| {
+            let keep = keep
+                .parse()
+                .map_err(|_| "Use a positive retention count.")?;
+            let files = backup::rotate(&c.data_dir, Path::new(dir), keep)?;
+            println!("Backup with {files} media files written to {dir}");
+            Ok(())
+        }),
+        ["verify-backup", dir] => backup::verify(Path::new(dir)).map(|count| {
+            println!("Verified the database, {count} media files and any player APK.");
         }),
         ["restore", dir] => restore(dir, false),
         ["restore", dir, "--replace"] | ["restore", "--replace", dir] => restore(dir, true),

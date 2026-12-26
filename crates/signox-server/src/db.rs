@@ -38,6 +38,8 @@ const MIGRATIONS: &[&str] = &[
 pub struct Db(Arc<Mutex<Connection>>);
 
 impl Db {
+    pub(crate) const VERSION: i64 = MIGRATIONS.len() as i64;
+
     pub fn open(path: &Path) -> Result<Self, String> {
         let mut conn = Connection::open(path).map_err(|e| e.to_string())?;
         prepare(&mut conn).map_err(|e| format!("cannot open {}: {e}", path.display()))?;
