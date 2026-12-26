@@ -36,13 +36,20 @@ fn target(url: &str) -> Option<Target> {
     if authority.as_str().contains('@') || authority.host().is_empty() {
         return None;
     }
+    // http::Uri accepts authorities such as "host:invalid". Default only
+    // when the port was omitted, never when the supplied port is unusable.
+    let port = if authority.as_str() == authority.host() {
+        if tls { 443 } else { 80 }
+    } else {
+        authority.port_u16().filter(|port| *port != 0)?
+    };
     Some(Target {
         tls,
         host: authority
             .host()
             .trim_matches(|c| c == '[' || c == ']')
             .to_owned(),
-        port: authority.port_u16().unwrap_or(if tls { 443 } else { 80 }),
+        port,
         authority: authority.as_str().to_owned(),
         path: uri.path_and_query().map_or("/", |p| p.as_str()).to_owned(),
     })
@@ -74,6 +81,17 @@ async fn exchange(
 /// Posts `body` and succeeds on a 2xx answer. The messages are meant for the
 /// administrator and never contain the address, which may hold a secret.
 pub async fn post_json(url: &str, body: &serde_json::Value) -> Result<(), String> {
+    post_with_roots(url, body, || {
+        RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned())
+    })
+    .await
+}
+
+async fn post_with_roots(
+    url: &str,
+    body: &serde_json::Value,
+    roots: impl FnOnce() -> RootCertStore,
+) -> Result<(), String> {
     let target = target(url).ok_or("The webhook address is not valid.")?;
     let body = body.to_string();
     let request = format!(
@@ -89,7 +107,6 @@ pub async fn post_json(url: &str, body: &serde_json::Value) -> Result<(), String
         if !target.tls {
             return exchange(stream, request.as_bytes()).await;
         }
-        let roots = RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
         // ring is what the server side of TLS uses too. The newer default
         // would need a C compiler and CMake for every build.
         #[expect(deprecated)]
@@ -97,7 +114,7 @@ pub async fn post_json(url: &str, body: &serde_json::Value) -> Result<(), String
         let config = ClientConfig::builder_with_provider(Arc::new(provider))
             .with_safe_default_protocol_versions()
             .map_err(std::io::Error::other)?
-            .with_root_certificates(roots)
+            .with_root_certificates(roots())
             .with_no_client_auth();
         let name = ServerName::try_from(target.host.clone()).map_err(std::io::Error::other)?;
         let stream = TlsConnector::from(Arc::new(config))
@@ -144,6 +161,10 @@ mod tests {
             "example.com/hook",
             "ftp://example.com/",
             "https://user:pw@example.com/",
+            "https://example.com:invalid/hook",
+            "https://example.com:0/hook",
+            "https://example.com:65536/hook",
+            "https://example.com:/hook",
             "/hook",
             "https://",
         ] {
@@ -151,19 +172,87 @@ mod tests {
         }
     }
 
-    /// Needs the internet, so it runs only on request:
-    /// `cargo test -p signox-server webhook -- --ignored`
+    /// Exercise the real certificate verifier without sending any external
+    /// webhook or installing a trust anchor on the host.
     #[tokio::test]
-    #[ignore]
     async fn https_with_a_verified_certificate() {
-        let body = serde_json::json!({ "text": "test" });
-        // The server is reached and answers, whatever it thinks of the request.
-        let answer = post_json("https://example.com/", &body).await;
+        use tokio_rustls::{
+            TlsAcceptor,
+            rustls::{
+                ServerConfig,
+                pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject},
+            },
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let generated = std::process::Command::new("openssl")
+            .current_dir(dir.path())
+            .args([
+                "req",
+                "-x509",
+                "-newkey",
+                "ec",
+                "-pkeyopt",
+                "ec_paramgen_curve:prime256v1",
+                "-nodes",
+                "-days",
+                "1",
+                "-subj",
+                "/CN=localhost",
+                "-addext",
+                "subjectAltName=IP:127.0.0.1",
+                "-addext",
+                "basicConstraints=critical,CA:FALSE",
+                "-out",
+                "cert.pem",
+                "-keyout",
+                "key.pem",
+            ])
+            .output()
+            .unwrap();
         assert!(
-            answer.is_ok() || answer.as_ref().is_err_and(|e| e.contains("status")),
-            "{answer:?}"
+            generated.status.success(),
+            "{}",
+            String::from_utf8_lossy(&generated.stderr)
         );
-        let wrong_name = post_json("https://wrong.host.badssl.com/", &body).await;
-        assert!(wrong_name.is_err_and(|e| e.contains("cannot be reached")));
+        let cert = CertificateDer::from_pem_file(dir.path().join("cert.pem")).unwrap();
+        let key = PrivateKeyDer::from_pem_file(dir.path().join("key.pem")).unwrap();
+        let mut roots = RootCertStore::empty();
+        roots.add(cert.clone()).unwrap();
+        #[expect(deprecated)]
+        let provider = tokio_rustls::rustls::crypto::ring::default_provider();
+        let config = ServerConfig::builder_with_provider(Arc::new(provider))
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(vec![cert], key)
+            .unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("https://{}/hook", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let acceptor = TlsAcceptor::from(Arc::new(config));
+            let (stream, _) = listener.accept().await.unwrap();
+            assert!(acceptor.accept(stream).await.is_err());
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut socket = acceptor.accept(stream).await.unwrap();
+            let mut request = [0; 19];
+            socket.read_exact(&mut request).await.unwrap();
+            assert_eq!(&request, b"POST /hook HTTP/1.1");
+            socket
+                .write_all(b"HTTP/1.1 204 No Content\r\n\r\n")
+                .await
+                .unwrap();
+            socket.shutdown().await.unwrap();
+        });
+        let body = serde_json::json!({ "text": "test" });
+        assert!(
+            post_json(&url, &body)
+                .await
+                .is_err_and(|e| e.contains("cannot be reached"))
+        );
+        post_with_roots(&url, &body, || roots).await.unwrap();
+        tokio::time::timeout(TIMEOUT, server)
+            .await
+            .unwrap()
+            .unwrap();
     }
 }
