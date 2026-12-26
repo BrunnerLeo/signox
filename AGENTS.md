@@ -21,6 +21,7 @@ for the structure.
 | License texts, after a change of dependencies | `python3 scripts/licenses.py` with the Android SDK and JDK configured |
 | Measurements | `cargo build --release && python3 scripts/measure.py` |
 | Reject an interrupted measurement | `SIGNOX_SERVER_BINARY=target/debug/signox-server python3 scripts/test-measure.py` |
+| Generate and decode temporary fixture media on macOS | `scripts/test-make-media.sh` (also runs in `scripts/check.sh` on macOS) |
 | Package a release | `SIGNOX_PREVIOUS_APK=path/to/previous.apk scripts/package.sh dist/releases` from a clean checkout |
 
 `:core:test` starts `target/debug/signox-server`, so run `cargo build` before,

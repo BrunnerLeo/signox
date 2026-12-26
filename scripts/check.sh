@@ -23,6 +23,10 @@ android() { cd android; ./gradlew --continue :core:test :app:testDebugUnitTest :
 parts="rust web"
 part rust cargo test --locked --workspace
 part web web
+if [ "$(uname -s)" = Darwin ]; then
+    parts="$parts fixtures"
+    part fixtures scripts/test-make-media.sh
+fi
 if [ -n "${ANDROID_HOME:-}" ]; then parts="$parts android"; part android android; else echo "android: skipped, ANDROID_HOME is not set"; fi
 
 failed=0
