@@ -389,6 +389,10 @@ async fn every_management_endpoint_needs_a_session() {
         ("POST", "/api/schedules"),
         ("PUT", "/api/schedules/1"),
         ("DELETE", "/api/schedules/1"),
+        ("GET", "/api/groups"),
+        ("POST", "/api/groups"),
+        ("PUT", "/api/groups/1"),
+        ("DELETE", "/api/groups/1"),
         ("GET", "/api/devices"),
         ("POST", "/api/devices/pair"),
         ("GET", "/api/devices/1"),
@@ -1354,4 +1358,113 @@ async fn the_menu_pin_reaches_the_players_and_must_be_digits() {
         save("".into()).await.expect(200).json()["menu_pin"],
         Value::Null
     );
+}
+
+// ---- Groups ------------------------------------------------------------------
+
+#[tokio::test]
+async fn a_schedule_for_a_group_reaches_exactly_its_displays() {
+    let cms = Cms::new().await;
+    let media = cms.media("red-2s.mp4").await;
+    let playlist = cms.playlist("Windows", &[media]).await;
+    let (first, first_token) = cms.pair("Window 1").await;
+    let (second, second_token) = cms.pair("Window 2").await;
+    let playlists = async |token: &str| {
+        let manifest = cms
+            .device(token, "/api/device/manifest", &[])
+            .await
+            .expect(200)
+            .json();
+        (
+            manifest["playlists"].as_array().unwrap().len(),
+            manifest["schedules"].as_array().unwrap().len(),
+        )
+    };
+
+    let group = cms
+        .call(
+            "POST",
+            "/api/groups",
+            json!({"name": "Shop windows", "device_ids": [first, first]}),
+        )
+        .await
+        .expect(201)
+        .json();
+    assert_eq!(group["device_ids"], json!([first]));
+    let id = group["id"].as_i64().unwrap();
+    assert_eq!(
+        cms.call("POST", "/api/groups", json!({"name": "shop WINDOWS"}))
+            .await
+            .error(422, "invalid")["field"],
+        "name"
+    );
+    assert_eq!(
+        cms.call(
+            "POST",
+            "/api/groups",
+            json!({"name": "X", "device_ids": [99]})
+        )
+        .await
+        .error(422, "invalid")["field"],
+        "device_ids"
+    );
+
+    let mut input = weekly(playlist);
+    input["all_devices"] = false.into();
+    assert_eq!(
+        cms.call("POST", "/api/schedules", input.clone())
+            .await
+            .error(422, "invalid")["field"],
+        "device_ids"
+    );
+    input["group_ids"] = json!([99]);
+    cms.call("POST", "/api/schedules", input.clone())
+        .await
+        .error(422, "invalid");
+    input["group_ids"] = json!([id]);
+    let schedule = cms
+        .call("POST", "/api/schedules", input)
+        .await
+        .expect(201)
+        .json();
+    assert_eq!(
+        (&schedule["group_ids"], &schedule["device_ids"]),
+        (&json!([id]), &json!([]))
+    );
+
+    assert_eq!(playlists(&first_token).await, (1, 1));
+    assert_eq!(playlists(&second_token).await, (0, 0));
+    // Only a member may download the files.
+    cms.device(&first_token, &format!("/api/device/media/{media}"), &[])
+        .await
+        .expect(200);
+    cms.device(&second_token, &format!("/api/device/media/{media}"), &[])
+        .await
+        .expect(404);
+
+    // Moving the displays moves the schedule with them.
+    let path = format!("/api/groups/{id}");
+    cms.call(
+        "PUT",
+        &path,
+        json!({"name": "Windows", "device_ids": [second]}),
+    )
+    .await
+    .expect(200);
+    assert_eq!(playlists(&first_token).await, (0, 0));
+    assert_eq!(playlists(&second_token).await, (1, 1));
+    assert_eq!(
+        cms.get("/api/groups").await.json(),
+        json!([{"id": id, "name": "Windows", "device_ids": [second]}])
+    );
+
+    // Without its group the schedule would match nothing, so it is switched off.
+    cms.call("DELETE", &path, Value::Null).await.expect(204);
+    cms.call("DELETE", &path, Value::Null).await.expect(404);
+    let schedule = &cms.get("/api/schedules").await.json()[0];
+    assert_eq!(
+        (&schedule["enabled"], &schedule["group_ids"]),
+        (&json!(false), &json!([]))
+    );
+    assert_eq!(playlists(&second_token).await, (0, 0));
 }

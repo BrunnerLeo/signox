@@ -1,6 +1,7 @@
 import { useState } from "preact/hooks";
 import { api, type Device, type DeviceSettings, type Media, type PlaylistSummary, type Schedule, type Settings } from "./api";
 import { ago, bytes, clock, hue } from "./format";
+import { GroupsDialog } from "./groups";
 import { Band, changes, HourAxis, playlistName } from "./guide";
 import { TIMEZONES } from "./settings";
 import { Await, Button, Confirm, Dialog, Empty, Field, type Question, Thumb, toast, useLoad, useSubmit } from "./ui";
@@ -38,21 +39,31 @@ function Screen({ device: d, media }: { device: Device; media: Media[] }) {
 export function Devices() {
   const loaded = useLoad(
     async () => {
-      const [devices, playlists, media, settings] = await Promise.all([api.devices(), api.playlists(), api.media(), api.settings()]);
-      return { devices, playlists, media, settings, now: Date.now() };
+      const [devices, playlists, media, settings, groups] = await Promise.all([
+        api.devices(),
+        api.playlists(),
+        api.media(),
+        api.settings(),
+        api.groups(),
+      ]);
+      return { devices, playlists, media, settings, groups, now: Date.now() };
     },
     [],
     REFRESH,
   );
   const [pairing, setPairing] = useState(false);
+  const [grouping, setGrouping] = useState(false);
   return (
     <>
       <div class="title">
         <h1 class="unseen">Displays</h1>
         <p>{loaded.data && summary(loaded.data.devices)}</p>
-        <Button kind="primary" onClick={() => setPairing(true)}>
-          Pair display
-        </Button>
+        <div class="actions">
+          {loaded.data && loaded.data.devices.length > 0 && <Button onClick={() => setGrouping(true)}>Groups</Button>}
+          <Button kind="primary" onClick={() => setPairing(true)}>
+            Pair display
+          </Button>
+        </div>
       </div>
       <Await of={loaded}>
         {({ devices, playlists, media, settings, now }) =>
@@ -83,6 +94,9 @@ export function Devices() {
         }
       </Await>
       {pairing && <PairDialog onClose={() => setPairing(false)} onPaired={loaded.reload} />}
+      {grouping && loaded.data && (
+        <GroupsDialog groups={loaded.data.groups} devices={loaded.data.devices} onClose={() => setGrouping(false)} onChanged={loaded.reload} />
+      )}
     </>
   );
 }

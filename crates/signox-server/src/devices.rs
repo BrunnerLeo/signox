@@ -14,7 +14,7 @@ use crate::{
     auth::Admin,
     device_api::{Content, Status},
     error::{ApiError, ApiResult, Id, Input},
-    playlists, settings,
+    playlists, schedules, settings,
     util::{clean_label, now_ms},
 };
 
@@ -260,11 +260,7 @@ pub async fn remove(State(app): State<Ctx>, _: Admin, Id(id): Id) -> ApiResult<S
             if tx.execute("DELETE FROM devices WHERE id = ?1", [id])? == 0 {
                 return Err(ApiError::not_found("display"));
             }
-            tx.execute(
-                "UPDATE schedules SET enabled = 0 WHERE all_devices = 0
-                 AND NOT EXISTS (SELECT 1 FROM schedule_devices WHERE schedule_id = schedules.id)",
-                [],
-            )?;
+            schedules::disable_without_target(&tx)?;
             tx.commit()?;
             Ok(())
         })

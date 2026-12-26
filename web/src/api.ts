@@ -54,11 +54,18 @@ export interface ScheduleInput {
   enabled: boolean;
   all_devices: boolean;
   device_ids: number[];
+  group_ids: number[];
   rule: Rule;
 }
 
 export interface Schedule extends ScheduleInput {
   id: number;
+}
+
+export interface Group {
+  id: number;
+  name: string;
+  device_ids: number[];
 }
 
 export interface DeviceStatus {
@@ -210,6 +217,11 @@ export const api = {
   saveSchedule: (id: number | null, input: ScheduleInput) =>
     id === null ? call<Schedule>("POST", "/schedules", input) : call<Schedule>("PUT", `/schedules/${id}`, input),
   deleteSchedule: (id: number) => call<void>("DELETE", `/schedules/${id}`),
+
+  groups: () => call<Group[]>("GET", "/groups"),
+  saveGroup: (id: number | null, input: { name: string; device_ids: number[] }) =>
+    id === null ? call<Group>("POST", "/groups", input) : call<Group>("PUT", `/groups/${id}`, input),
+  deleteGroup: (id: number) => call<void>("DELETE", `/groups/${id}`),
 
   devices: () => call<Device[]>("GET", "/devices"),
   device: (id: number) => call<Device>("GET", `/devices/${id}`),

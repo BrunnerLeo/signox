@@ -13,6 +13,23 @@ const MIGRATIONS: &[&str] = &[
     include_str!("schema.sql"),
     // When the alert for a missing display was sent: the time of its last contact.
     "ALTER TABLE devices ADD COLUMN offline_alert_at INTEGER;",
+    "CREATE TABLE device_groups (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        name       TEXT NOT NULL COLLATE NOCASE UNIQUE,
+        created_at INTEGER NOT NULL
+    ) STRICT;
+    CREATE TABLE device_group_members (
+        group_id  INTEGER NOT NULL REFERENCES device_groups ON DELETE CASCADE,
+        device_id INTEGER NOT NULL REFERENCES devices ON DELETE CASCADE,
+        PRIMARY KEY (group_id, device_id)
+    ) STRICT, WITHOUT ROWID;
+    CREATE INDEX device_group_members_device ON device_group_members (device_id);
+    CREATE TABLE schedule_groups (
+        schedule_id INTEGER NOT NULL REFERENCES schedules ON DELETE CASCADE,
+        group_id    INTEGER NOT NULL REFERENCES device_groups ON DELETE CASCADE,
+        PRIMARY KEY (schedule_id, group_id)
+    ) STRICT, WITHOUT ROWID;
+    CREATE INDEX schedule_groups_group ON schedule_groups (group_id);",
 ];
 
 /// One SQLite connection. Statements are short, so a mutex on the blocking

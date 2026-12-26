@@ -22,7 +22,7 @@ use crate::{
     media::serve_file,
     playlists::Fit,
     ratelimit::Limit,
-    schedules::parse_rule,
+    schedules::{APPLIES, parse_rule},
     settings,
     util::{clean_label, now_ms, pairing_code, secret, sha256_hex},
 };
@@ -175,14 +175,15 @@ struct ContentMedia {
 }
 
 /// The playlists a device may use; also decides which media it may download.
-const DEVICE_PLAYLISTS: &str = "
-    SELECT coalesce(d.default_playlist_id,
-        (SELECT CAST(value AS INTEGER) FROM settings WHERE key = 'default_playlist_id')) AS id
-    FROM devices d WHERE d.id = ?1
-    UNION
-    SELECT s.playlist_id FROM schedules s
-    WHERE s.enabled AND (s.all_devices OR EXISTS (
-        SELECT 1 FROM schedule_devices x WHERE x.schedule_id = s.id AND x.device_id = ?1))";
+fn device_playlists() -> String {
+    format!(
+        "SELECT coalesce(d.default_playlist_id,
+            (SELECT CAST(value AS INTEGER) FROM settings WHERE key = 'default_playlist_id')) AS id
+         FROM devices d WHERE d.id = ?1
+         UNION
+         SELECT s.playlist_id FROM schedules s WHERE s.enabled AND {APPLIES}"
+    )
+}
 
 impl Content {
     /// Returns `None` if the device does not exist.
@@ -212,10 +213,9 @@ impl Content {
 
         let schedules = conn
             .prepare_cached(
-                "SELECT id, playlist_id, priority, rule FROM schedules s
-                 WHERE enabled AND (all_devices OR EXISTS (
-                     SELECT 1 FROM schedule_devices x WHERE x.schedule_id = s.id AND x.device_id = ?1))
-                 ORDER BY id",
+                &format!(
+                    "SELECT id, playlist_id, priority, rule FROM schedules s WHERE enabled AND {APPLIES} ORDER BY id"
+                ),
             )?
             .query_map([device_id], |r| {
                 Ok(Schedule {
@@ -229,7 +229,8 @@ impl Content {
 
         let mut playlists: Vec<ContentPlaylist> = conn
             .prepare_cached(&format!(
-                "SELECT id, name FROM playlists WHERE id IN ({DEVICE_PLAYLISTS}) ORDER BY id"
+                "SELECT id, name FROM playlists WHERE id IN ({}) ORDER BY id",
+                device_playlists()
             ))?
             .query_map([device_id], |r| {
                 Ok(ContentPlaylist {
@@ -367,7 +368,8 @@ pub async fn media(
         .call(move |c| {
             c.prepare_cached(&format!(
                 "SELECT m.sha256, m.mime FROM media m WHERE m.id = ?2 AND EXISTS (
-                     SELECT 1 FROM playlist_items i WHERE i.media_id = m.id AND i.playlist_id IN ({DEVICE_PLAYLISTS}))"
+                     SELECT 1 FROM playlist_items i WHERE i.media_id = m.id AND i.playlist_id IN ({}))",
+                device_playlists()
             ))?
             .query_row([device.id, id], |r| Ok((r.get(0)?, r.get(1)?)))
             .optional()?

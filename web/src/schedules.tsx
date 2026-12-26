@@ -1,13 +1,13 @@
 import { useState } from "preact/hooks";
-import { api, type Device, type PlaylistSummary, type Rule, type Schedule, type ScheduleInput } from "./api";
+import { api, type Device, type Group, type PlaylistSummary, type Rule, type Schedule, type ScheduleInput } from "./api";
 import { rule as ruleText, WEEKDAYS } from "./format";
 import { WeekAxis, WeekBand } from "./guide";
 import { Await, Button, Confirm, Dialog, Empty, Field, toast, toastError, useLoad, useSubmit } from "./ui";
 
 export function Schedules() {
   const loaded = useLoad(async () => {
-    const [schedules, playlists, devices] = await Promise.all([api.schedules(), api.playlists(), api.devices()]);
-    return { schedules, playlists, devices };
+    const [schedules, playlists, devices, groups] = await Promise.all([api.schedules(), api.playlists(), api.devices(), api.groups()]);
+    return { schedules, playlists, devices, groups };
   });
   const [editing, setEditing] = useState<Schedule | "new" | null>(null);
   return (
@@ -20,7 +20,7 @@ export function Schedules() {
         </Button>
       </div>
       <Await of={loaded}>
-        {({ schedules, playlists, devices }) => (
+        {({ schedules, playlists, devices, groups }) => (
           <>
             {playlists.length === 0 ? (
               <Empty title="Create a playlist first">
@@ -42,6 +42,7 @@ export function Schedules() {
                       schedule={s}
                       playlists={playlists}
                       devices={devices}
+                      groups={groups}
                       onEdit={() => setEditing(s)}
                       onChanged={loaded.reload}
                     />
@@ -55,6 +56,7 @@ export function Schedules() {
                 schedule={editing === "new" ? null : editing}
                 playlists={playlists}
                 devices={devices}
+                groups={groups}
                 onClose={() => setEditing(null)}
                 onSaved={loaded.reload}
               />
@@ -70,12 +72,17 @@ type RowProps = {
   schedule: Schedule;
   playlists: PlaylistSummary[];
   devices: Device[];
+  groups: Group[];
   onEdit: () => void;
   onChanged: () => Promise<void>;
 };
 
-function ScheduleRow({ schedule: s, playlists, devices, onEdit, onChanged }: RowProps) {
-  const where = devices.filter((d) => s.device_ids.includes(d.id)).map((d) => d.name).join(", ") || "no display";
+function ScheduleRow({ schedule: s, playlists, devices, groups, onEdit, onChanged }: RowProps) {
+  const where =
+    [
+      ...groups.filter((g) => s.group_ids.includes(g.id)).map((g) => `the group ${g.name}`),
+      ...devices.filter((d) => s.device_ids.includes(d.id)).map((d) => d.name),
+    ].join(", ") || "no display";
   const toggle = async () => {
     const { id, ...input } = s;
     try {
@@ -120,11 +127,12 @@ type DialogProps = {
   schedule: Schedule | null;
   playlists: PlaylistSummary[];
   devices: Device[];
+  groups: Group[];
   onClose: () => void;
   onSaved: () => Promise<void>;
 };
 
-function ScheduleDialog({ schedule, playlists, devices, onClose, onSaved }: DialogProps) {
+function ScheduleDialog({ schedule, playlists, devices, groups, onClose, onSaved }: DialogProps) {
   const [input, setInput] = useState<ScheduleInput>(
     schedule ?? {
       name: "",
@@ -133,6 +141,7 @@ function ScheduleDialog({ schedule, playlists, devices, onClose, onSaved }: Dial
       enabled: true,
       all_devices: true,
       device_ids: [],
+      group_ids: [],
       rule: { kind: "weekly", days: [1, 2, 3, 4, 5], start_time: "09:00", end_time: "17:00", valid_from: null, valid_until: null },
     },
   );
@@ -189,11 +198,27 @@ function ScheduleDialog({ schedule, playlists, devices, onClose, onSaved }: Dial
           </label>
           <label class="check">
             <input type="radio" name="where" checked={!input.all_devices} onChange={() => set({ all_devices: false })} />
-            Only these displays
+            {groups.length > 0 ? "Only these groups and displays" : "Only these displays"}
           </label>
           {!input.all_devices && (
             <div class="nested">
               {devices.length === 0 && <p class="quiet">No display is paired yet.</p>}
+              {groups.map((g) => (
+                <label class="check" key={`group ${g.id}`}>
+                  <input
+                    type="checkbox"
+                    checked={input.group_ids.includes(g.id)}
+                    onChange={(e) =>
+                      set({
+                        group_ids: e.currentTarget.checked ? [...input.group_ids, g.id] : input.group_ids.filter((id) => id !== g.id),
+                      })
+                    }
+                  />
+                  <span>
+                    <strong>{g.name}</strong>, group of {g.device_ids.length}
+                  </span>
+                </label>
+              ))}
               {devices.map((d) => (
                 <label class="check" key={d.id}>
                   <input

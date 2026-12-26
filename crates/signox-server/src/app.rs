@@ -23,7 +23,7 @@ use crate::{
     db::Db,
     device_api, devices,
     error::{ApiError, ApiResult},
-    media, playlists,
+    groups, media, playlists,
     ratelimit::RateLimiter,
     schedules, settings,
     util::{now_ms, pairing_code, sha256_hex},
@@ -203,6 +203,11 @@ pub fn router(app: Ctx) -> Router {
         .route(
             "/api/schedules/{id}",
             put(schedules::update).delete(schedules::remove),
+        )
+        .route("/api/groups", get(groups::list).post(groups::create))
+        .route(
+            "/api/groups/{id}",
+            put(groups::update).delete(groups::remove),
         )
         .route("/api/devices", get(devices::list))
         .route("/api/devices/pair", post(devices::pair))

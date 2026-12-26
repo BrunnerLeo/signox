@@ -10,6 +10,7 @@ pub mod db;
 mod device_api;
 mod devices;
 mod error;
+mod groups;
 mod media;
 mod playlists;
 mod probe;
