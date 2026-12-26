@@ -51,7 +51,7 @@ fn run(json: &str) -> usize {
 fn hand_written_vectors() {
     assert_eq!(
         run(include_str!("../../../testdata/schedule-vectors.json")),
-        25
+        27
     );
 }
 
@@ -159,13 +159,16 @@ fn timeline_matches_independent_point_resolutions_even_across_coincident_boundar
         ),
         (
             include_str!("../../../testdata/schedule-vectors-generated.json"),
-            48,
+            11 * 24,
         ),
     ] {
         let file: File = serde_json::from_str(json).unwrap();
         for case in file.cases {
             let tz = time_zone(&case.tz).unwrap();
-            let from = case.now.as_millisecond() - 3_600_000;
+            // Put each reference instant on the first batch boundary. The
+            // generated DST cases span three batches, including both sides
+            // of each transition and overnight rules that cross a boundary.
+            let from = case.now.as_millisecond() - 5 * 86_400_000;
             let to = from + hours * 3_600_000_i64;
             let playable = |id| !case.unplayable.contains(&id);
             let mut cursor = from;

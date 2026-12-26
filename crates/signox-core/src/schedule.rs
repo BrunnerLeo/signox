@@ -234,10 +234,14 @@ impl Parsed {
                 && start < end
             {
                 visit(start, end);
+                return true;
             }
+            false
         };
         match *self {
-            Parsed::Once { start, end } => emit(start, end),
+            Parsed::Once { start, end } => {
+                emit(start, end);
+            }
             Parsed::Weekly {
                 day_mask,
                 start,
@@ -249,9 +253,14 @@ impl Parsed {
                     return;
                 };
                 let first = from.map_or(yesterday, |from| from.max(yesterday));
-                // Yesterday, today and one full week cover both the current
-                // window and the next one for any weekday selection.
-                for offset in 0..9 {
+                // Yesterday, today and one week normally suffice. If the
+                // next window vanishes in a clock gap, its replacement can
+                // be 14 days from today. Still respect the last valid day.
+                let mut skipped = false;
+                for offset in 0..16 {
+                    if offset == 9 && !skipped {
+                        break;
+                    }
                     let Ok(day) = first.checked_add(offset.days()) else {
                         return;
                     };
@@ -270,7 +279,9 @@ impl Parsed {
                     } else {
                         day
                     };
-                    emit(day.to_datetime(start), end_day.to_datetime(end));
+                    if !emit(day.to_datetime(start), end_day.to_datetime(end)) {
+                        skipped = true;
+                    }
                 }
             }
         }

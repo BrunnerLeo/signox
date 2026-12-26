@@ -30,7 +30,7 @@ class ScheduleVectorsTest {
     }
 
     @Test
-    fun `hand-written vectors`() = assertEquals(25, run("schedule-vectors.json"))
+    fun `hand-written vectors`() = assertEquals(27, run("schedule-vectors.json"))
 
     @Test
     fun `generated vectors`() = assertEquals(600, run("schedule-vectors-generated.json"))

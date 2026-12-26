@@ -33,24 +33,29 @@ class Schedule internal constructor(
 
     /** Visit the same windows as the server without a list of boxed pairs. */
     internal fun windows(zone: ZoneId, today: LocalDate, visit: (Long, Long) -> Unit) {
-        fun emit(start: LocalDateTime, end: LocalDateTime) {
+        fun emit(start: LocalDateTime, end: LocalDateTime): Boolean {
             // Gaps move forward, repeated times use the first occurrence.
             // A whole window can disappear during a spring transition.
             val startMs = start.atZone(zone).toInstant().toEpochMilli()
             val endMs = end.atZone(zone).toInstant().toEpochMilli()
-            if (startMs < endMs) visit(startMs, endMs)
+            if (startMs >= endMs) return false
+            visit(startMs, endMs)
+            return true
         }
         when (rule) {
             is Once -> emit(rule.start, rule.end)
             is Weekly -> {
                 val yesterday = today.minusDays(1)
                 val first = rule.from?.let { maxOf(it, yesterday) } ?: yesterday
-                for (offset in 0L until 9L) {
+                // Look through a second week only if a clock gap erased a slot.
+                var skipped = false
+                for (offset in 0L until 16L) {
+                    if (offset == 9L && !skipped) break
                     val day = first.plusDays(offset)
                     if (rule.until != null && day > rule.until) break
                     if (day.dayOfWeek.value !in rule.days) continue
                     val endDay = if (rule.end <= rule.start) day.plusDays(1) else day
-                    emit(day.atTime(rule.start), endDay.atTime(rule.end))
+                    if (!emit(day.atTime(rule.start), endDay.atTime(rule.end))) skipped = true
                 }
             }
         }

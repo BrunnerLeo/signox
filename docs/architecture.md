@@ -89,13 +89,15 @@ active cache and ignores schedules it cannot understand.
 **Schedules in local time, evaluated on the display.** Rules are wall-clock
 times in the display's timezone. Each evaluation yields the playlist and the
 moment of the next change. DST gaps shift times forward; repeated hours use the
-first occurrence.
+first occurrence. If the clock change erases a whole weekly slot, both
+schedulers look ahead one more week for the next valid start. An explicit
+last day still applies.
 
 **The scheduler exists twice, in Rust and Kotlin.** The CMS needs it for the
 timeline and for monitoring, the player for playback. Sharing Rust through JNI
 would add native libraries for up to four ABIs, the NDK, and a second kind of
 crash to the player, to save about 150 lines. Instead, both implementations run
-the same 625 test vectors. There are 25 hand-written cases, 400 within three
+the same 627 test vectors. There are 27 hand-written cases, 400 within three
 hours of actual 2026 clock changes in five zones, and 200 around New Year
 or leap day. The generated cases vary defaults and unavailable playlists.
 
@@ -103,7 +105,8 @@ The preview processes start and end times in order and keeps active windows
 sorted by the same priority, start time and ID used at playback. Each
 preview parses each rule and checks its playlist once. Five-day batches
 bound memory during a month-long preview. Tests compare this optimization
-with repeated, independent playback decisions across every shared case.
+with repeated, independent playback decisions over 31 days for hand-written
+cases and 11 days for generated cases, including cross-batch transitions.
 
 **No Android framework beyond Media3.** HTTP, JSON, TLS and views come from the
 platform. The player has one activity and two background threads. This keeps the
