@@ -67,13 +67,18 @@ class AppInstaller(private val context: Context) {
                 )
                 session.commit(result.intentSender)
             }
-        } catch (e: IOException) {
-            if (id >= 0) runCatching { installer.abandonSession(id) }
-            throw e
-        } catch (e: RuntimeException) {
-            // For example a device policy that forbids installations.
-            if (id >= 0) runCatching { installer.abandonSession(id) }
-            throw IOException(e.message ?: e.javaClass.simpleName, e)
+        } catch (e: Exception) {
+            // Device policy can reject an install with a SecurityException.
+            val error = if (e is IOException) e else IOException(e.message ?: e.javaClass.simpleName, e)
+            if (id >= 0) {
+                try {
+                    installer.abandonSession(id)
+                } catch (cleanup: RuntimeException) {
+                    // Android may already have discarded the session.
+                    error.addSuppressed(cleanup)
+                }
+            }
+            throw error
         }
     }
 

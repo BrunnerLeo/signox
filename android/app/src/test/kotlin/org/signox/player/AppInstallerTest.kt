@@ -15,6 +15,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+import org.robolectric.shadows.ShadowPackageInstaller
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28, 34])
@@ -60,6 +63,36 @@ class AppInstallerTest {
         installer.install(file)
         val session = context.packageManager.packageInstaller.allSessions.single()
         assertEquals(context.packageName, session.appPackageName)
+    }
+
+    @Implements(PackageInstaller::class)
+    class FailingInstaller : ShadowPackageInstaller() {
+        var failure: Exception = IOException("Cannot open session")
+
+        @Implementation
+        override fun openSession(sessionId: Int): PackageInstaller.Session = throw failure
+
+        @Implementation
+        override fun abandonSession(sessionId: Int) {
+            super.abandonSession(sessionId)
+            throw IllegalStateException("Session already closed")
+        }
+    }
+
+    @Test
+    @Config(shadows = [FailingInstaller::class])
+    fun `cleanup failure preserves the original installation error`() {
+        offer(context.packageName, 1_000)
+        val system = context.packageManager.packageInstaller
+        val shadow = shadowOf(system) as FailingInstaller
+        for (cause in listOf(IOException("Cannot open session"), SecurityException("Policy denied"))) {
+            shadow.failure = cause
+            val error = assertThrows(IOException::class.java) { installer.install(file) }
+            assertEquals(cause.message, error.message)
+            assertTrue(if (cause is IOException) error === cause else error.cause === cause)
+            assertEquals(listOf("Session already closed"), error.suppressed.map { it.message })
+            assertTrue(system.allSessions.isEmpty())
+        }
     }
 
     @Test
