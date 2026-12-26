@@ -55,6 +55,7 @@ test("mobile navigation, media uploads, filtering and account controls", { timeo
     const executablePath = process.env.CHROME_BIN;
     browser = await chromium.launch(executablePath ? { executablePath } : { channel: "chrome" });
     const page = await browser.newPage();
+    await page.clock.install();
     const errors = [];
     page.on("pageerror", (e) => errors.push(e.message));
     page.setDefaultTimeout(7500);
@@ -73,12 +74,59 @@ test("mobile navigation, media uploads, filtering and account controls", { timeo
     await page.getByText("No files match these filters.").waitFor();
     await button("Clear filters").click();
     await page.getByText(/^2 files ·/).waitFor();
+
+    // Populate the wall through the real player and admin APIs using this
+    // browser's session. A refresh should fetch neither video nor library.
+    const post = async (path, data) => {
+      const result = await page.request.post(base + "/api/" + path, { data, headers: { "x-signox-request": "1" } });
+      assert.equal(result.ok(), true, path);
+      return result.json();
+    };
+    const [file] = await (await page.request.get(base + "/api/media")).json();
+    const playlist = await post("playlists", { name: "Lobby", items: [{ media_id: file.id }] });
+    const scheduled = await post("schedules", {
+      name: "Morning", playlist_id: playlist.id, priority: 10, all_devices: true, enabled: true,
+      rule: { kind: "weekly", days: [1, 2, 3, 4, 5], start_time: "09:00", end_time: "11:00" },
+    });
+    for (const name of ["North", "South"]) {
+      const pairing = await post("device/pairing", { model: "TV" });
+      await post("devices/pair", { name, code: pairing.code });
+    }
+    const requests = [];
+    page.on("request", (r) => requests.push(new URL(r.url()).pathname));
+    await page.getByRole("link", { name: "Displays", exact: true }).click();
+    await page.locator(".guide .plan").nth(1).waitFor();
+    await checkWidth(page, 375);
+    const refresh = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/devices");
+    await page.clock.fastForward(11_000);
+    await refresh;
+    assert.equal(requests.filter((p) => p === "/api/devices/timelines").length, 1);
+    assert.equal(requests.filter((p) => p === "/api/media" || p.endsWith("/timeline")).length, 0);
+
+    // Keep an actionable error in the accessibility tree until dismissed.
+    await page.getByRole("link", { name: "Schedules" }).click();
+    const toggle = page.getByRole("switch", { name: "Morning is active" });
+    await page.route(`**/api/schedules/${scheduled.id}`, (route) => route.fulfill({
+      status: 409, json: { error: { code: "changed", message: "Refresh this schedule." } },
+    }), { times: 1 });
+    await toggle.click();
+    await page.getByText("Refresh this schedule.").waitFor();
+    await page.clock.fastForward(10_000);
+    assert.equal(await page.getByRole("alert").filter({ hasText: "Refresh this schedule." }).count(), 1);
+    await button("Dismiss error").click();
+    await page.getByText("Refresh this schedule.").waitFor({ state: "hidden" });
+    const patch = page.waitForRequest((request) => request.method() === "PATCH");
+    await toggle.click();
+    assert.deepEqual((await patch).postDataJSON(), { enabled: false });
     await page.getByRole("link", { name: "Settings" }).click();
     await button("Add administrator").waitFor();
     await checkWidth(page, 320);
     await button("Add administrator").click();
     const dialog = page.getByRole("dialog");
     await field("New username").fill("test-operator");
+    await page.mouse.click(1, 1);
+    assert.equal(await dialog.isVisible(), true);
+    assert.equal(await field("New username").inputValue(), "test-operator");
     await field("Password for the new account").fill(randomBytes(20).toString("hex"));
     await field("Confirm with your own password").fill(password);
     await dialog.getByRole("button", { name: "Add administrator" }).click();

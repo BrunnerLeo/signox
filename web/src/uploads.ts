@@ -1,5 +1,5 @@
 import { useEffect, useState } from "preact/hooks";
-import { contentUrl, type Media, requestHeaders, thumbnailUrl, toError } from "./api";
+import { contentUrl, type Media, requestHeaders, responseError, thumbnailUrl } from "./api";
 
 export interface Upload {
   id: number;
@@ -26,6 +26,7 @@ const listeners = new Set<() => void>();
 const publish = () => listeners.forEach((listener) => listener());
 
 function change(job: Job, values: Partial<Job>): void {
+  if (!jobs.includes(job)) return;
   Object.assign(job, values);
   jobs = [...jobs];
   publish();
@@ -67,6 +68,14 @@ export function dismissUpload(id: number): void {
   publish();
 }
 
+/** A queue belongs to the session that selected these local files. */
+export function clearUploads(): void {
+  const previous = jobs;
+  jobs = [];
+  previous.forEach((job) => job.cancel?.());
+  publish();
+}
+
 export const uploadsActive = () => jobs.some((j) => j.state !== "done" && j.state !== "failed");
 
 /** One at a time: parallel uploads would only compete for the same link. */
@@ -80,13 +89,20 @@ async function run(): Promise<void> {
       let thumbnail = await makeThumbnail(current.file).catch(() => null);
       if (!jobs.includes(current)) continue;
       const media = await send(current);
+      if (!jobs.includes(current)) continue;
       // When the browser could not decode the original, try the converted
       // stream with a range request, without fetching a second complete copy.
       if (!thumbnail && media.converted) thumbnail = await makeThumbnail(contentUrl(media.id)).catch(() => null);
+      if (!jobs.includes(current)) continue;
       if (thumbnail) {
-        await fetch(thumbnailUrl(media.id), {
-          method: "PUT", headers: requestHeaders, body: thumbnail, signal: AbortSignal.timeout(15_000),
-        }).catch(() => {});
+        const controller = new AbortController();
+        current.cancel = () => controller.abort();
+        const timeout = setTimeout(current.cancel, 15_000);
+        const result = await fetch(thumbnailUrl(media.id), {
+          method: "PUT", headers: requestHeaders, body: thumbnail, signal: controller.signal,
+        }).catch(() => null).finally(() => clearTimeout(timeout));
+        if (!jobs.includes(current)) continue;
+        if (result?.status === 401) throw responseError(result.status, await result.text());
       }
       completed++;
       change(current, { state: "done", progress: 1, converted: media.converted, cancel: undefined });
@@ -109,7 +125,8 @@ function send(job: Job): Promise<Media & { converted?: boolean }> {
     };
     xhr.upload.onload = () => change(job, { state: "checking" });
     xhr.onload = () => {
-      if (xhr.status !== 201) return reject(toError(xhr.status, xhr.responseText));
+      if (!jobs.includes(job)) return reject(new Error("Cancelled"));
+      if (xhr.status !== 201) return reject(responseError(xhr.status, xhr.responseText));
       try {
         const media = JSON.parse(xhr.responseText);
         if (Number.isSafeInteger(media?.id) && media.id > 0) return resolve(media);

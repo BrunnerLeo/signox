@@ -10,7 +10,7 @@ import { Schedules } from "./schedules";
 import { SettingsPage } from "./settings";
 import { SignIn } from "./signin";
 import { Button, Problem, Toasts } from "./ui";
-import { uploadsActive } from "./uploads";
+import { clearUploads, uploadsActive } from "./uploads";
 
 const SECTIONS = [
   ["displays", "Displays"],
@@ -60,7 +60,10 @@ function App() {
     api.session().then(setUser, (e) => setUser(e.status === 401 ? "signed-out" : "unreachable"));
   };
   useEffect(() => {
-    setSignedOutHandler(() => setUser("signed-out"));
+    setSignedOutHandler(() => {
+      clearUploads();
+      setUser("signed-out");
+    });
     check();
     addEventListener("beforeunload", (e) => uploadsActive() && e.preventDefault());
   }, []);
@@ -101,14 +104,9 @@ function App() {
       <main class="page" id="content" tabIndex={-1}>
         <Page route={route} user={user} />
       </main>
+      <Toasts />
     </>
   );
 }
 
-render(
-  <>
-    <App />
-    <Toasts />
-  </>,
-  document.getElementById("app")!,
-);
+render(<App />, document.getElementById("app")!);

@@ -44,17 +44,32 @@ export const toastError = (e: unknown) => showToast((e as Error).message, true);
 
 export function Toasts() {
   const [list, setList] = useState<{ id: number; text: string; bad: boolean }[]>([]);
-  showToast = (text, bad = false) => {
-    const id = Math.random();
-    setList((l) => [...l.slice(-2), { id, text, bad }]);
-    setTimeout(() => setList((l) => l.filter((t) => t.id !== id)), bad ? 8000 : 4000);
-  };
+  const dismiss = (id: number) => setList((l) => l.filter((t) => t.id !== id));
+  useEffect(() => {
+    let next = 0;
+    const timers = new Set<ReturnType<typeof setTimeout>>();
+    showToast = (text, bad = false) => {
+      const id = ++next;
+      setList((l) => [...l.filter((t) => t.text !== text || t.bad !== bad), { id, text, bad }]);
+      if (bad) return;
+      const timer = setTimeout(() => {
+        timers.delete(timer);
+        dismiss(id);
+      }, 4000);
+      timers.add(timer);
+    };
+    return () => {
+      showToast = () => {};
+      timers.forEach(clearTimeout);
+    };
+  }, []);
   return (
-    <div class="toasts" role="status" aria-live="polite">
+    <div class="toasts">
       {list.map((t) => (
-        <p key={t.id} class={t.bad ? "toast bad" : "toast"}>
-          {t.text}
-        </p>
+        <div key={t.id} class={t.bad ? "toast bad" : "toast"}>
+          <span role={t.bad ? "alert" : "status"}>{t.text}</span>
+          {t.bad && <button type="button" aria-label="Dismiss error" onClick={() => dismiss(t.id)}><Icon name="close" /></button>}
+        </div>
       ))}
     </div>
   );
@@ -178,6 +193,7 @@ export function useSubmit(action: () => Promise<unknown>) {
 
 export function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ComponentChildren }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const edited = useRef(false);
   const id = useId();
   useEffect(() => {
     ref.current?.showModal();
@@ -187,7 +203,9 @@ export function Dialog({ title, onClose, children }: { title: string; onClose: (
       ref={ref}
       aria-labelledby={id}
       onClose={(e) => e.target === ref.current && onClose()}
-      onMouseDown={(e) => e.target === ref.current && ref.current?.close()}
+      onInputCapture={() => { edited.current = true; }}
+      onChangeCapture={() => { edited.current = true; }}
+      onMouseDown={(e) => !edited.current && e.target === ref.current && ref.current?.close()}
     >
       <div class="dialog-body">
         <header>

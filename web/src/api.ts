@@ -173,6 +173,12 @@ export function setSignedOutHandler(handler: () => void): void {
   onSignedOut = handler;
 }
 
+export function responseError(status: number, text: string): ApiError {
+  const error = toError(status, text);
+  if (error.code === "unauthenticated") onSignedOut();
+  return error;
+}
+
 export function toError(status: number, text: string): ApiError {
   try {
     const { error } = JSON.parse(text);
@@ -194,11 +200,7 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   } catch {
     throw new ApiError(0, "offline", "The server cannot be reached. Check the connection and try again.");
   }
-  if (!response.ok) {
-    const error = toError(response.status, await response.text());
-    if (error.code === "unauthenticated") onSignedOut();
-    throw error;
-  }
+  if (!response.ok) throw responseError(response.status, await response.text());
   return (response.status === 204 ? undefined : await response.json()) as T;
 }
 
