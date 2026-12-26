@@ -5,6 +5,7 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 
 class StorageFullException(neededBytes: Long, freeBytes: Long) : IOException(
     "Not enough storage: ${neededBytes / MB} MB needed, ${freeBytes / MB} MB available",
@@ -40,8 +41,20 @@ class MediaStore(
     fun missing(manifest: Manifest): List<Media> =
         manifest.media.values.filterNot(::has).distinctBy { it.sha256 }
 
-    fun remainingBytes(manifest: Manifest): Long =
-        missing(manifest).sumOf { it.size - partial(it).length().coerceAtMost(it.size) }
+    fun remainingBytes(media: Media): Long =
+        media.size - partial(media).length().coerceAtMost(media.size)
+
+    // On the sync thread only. A complete file left by another process or
+    // changed on disk needs a hash check before activating a replacement.
+    // Avoid re-reading unchanged videos for every change or network retry.
+    private val checked = ConcurrentHashMap<String, Long>()
+
+    fun checkCached(media: Media): Boolean {
+        if (!has(media)) return false
+        val modified = file(media).lastModified()
+        if (modified > 0 && checked[media.sha256] == modified) return true
+        return verify(media)
+    }
 
     fun usedBytes(): Long = dir.listFiles().orEmpty().sumOf(File::length)
 
@@ -51,6 +64,7 @@ class MediaStore(
      * Downloads a file, continuing an earlier attempt. [fetch] gets an offset
      * and a consumer for the real start position and the data.
      */
+    @Synchronized
     fun download(media: Media, fetch: (offset: Long, consume: (Long, InputStream) -> Unit) -> Unit) {
         val part = partial(media)
         if (part.length() > media.size) part.delete()
@@ -75,6 +89,7 @@ class MediaStore(
             throw CorruptDownloadException(media.name)
         }
         if (!part.renameTo(file(media))) throw IOException("Cannot store ${media.name}")
+        checked[media.sha256] = file(media).lastModified()
     }
 
     private fun append(part: File, start: Long, input: InputStream, media: Media, digest: MessageDigest) {
@@ -105,19 +120,26 @@ class MediaStore(
         val file = file(media)
         if (!file.exists()) return false
         val digest = MessageDigest.getInstance("SHA-256")
+        val modified = file.lastModified()
         val intact = try {
             digest.update(file, file.length())
             digest.digest().hex() == media.sha256
         } catch (_: IOException) {
             false
         }
-        if (!intact) file.delete()
+        if (intact) {
+            checked[media.sha256] = modified
+        } else {
+            checked.remove(media.sha256)
+            file.delete()
+        }
         return intact
     }
 
     /** Deletes everything except the files and partial files of [keep]. */
     fun retain(keep: Collection<Media>) {
         val names = keep.mapTo(HashSet()) { it.sha256 }
+        checked.keys.retainAll(names)
         for (file in dir.listFiles().orEmpty()) {
             if (file.name.removeSuffix(PARTIAL) !in names) file.delete()
         }

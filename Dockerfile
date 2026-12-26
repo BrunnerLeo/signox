@@ -43,7 +43,7 @@ ENTRYPOINT ["/signox-server"]
 CMD ["serve"]
 
 # ---- Image -----------------------------------------------------------------
-FROM scratch
+FROM scratch AS minimal
 LABEL org.opencontainers.image.title="Signox CMS" \
       org.opencontainers.image.licenses="MIT"
 COPY --from=server /signox-server /signox-server

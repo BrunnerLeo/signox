@@ -146,7 +146,7 @@ pub struct PairInput {
 /// becomes its credential, so no credential is ever sent to a player.
 pub async fn pair(
     State(app): State<Ctx>,
-    _: Admin,
+    admin: Admin,
     Input(input): Input<PairInput>,
 ) -> ApiResult<(StatusCode, Json<Device>)> {
     let code: String = input
@@ -158,7 +158,7 @@ pub async fn pair(
     let state = app.clone();
     let device = app
         .db
-        .call(move |conn| {
+        .change(admin, "Paired display", input.device_id, move |conn| {
             let tx = conn.transaction()?;
             let (secret_hash, model): (String, String) = tx
                 .query_row(
@@ -212,7 +212,7 @@ pub struct DeviceInput {
 
 pub async fn update(
     State(app): State<Ctx>,
-    _: Admin,
+    admin: Admin,
     Id(id): Id,
     Input(input): Input<DeviceInput>,
 ) -> ApiResult<Json<Device>> {
@@ -235,7 +235,7 @@ pub async fn update(
     let state = app.clone();
     let device = app
         .db
-        .call(move |c| {
+        .change(admin, "Updated display", Some(id), move |c| {
             if let Some(playlist) = input.default_playlist_id {
                 playlists::require(c, "default_playlist_id", playlist)?;
             }
@@ -253,9 +253,9 @@ pub async fn update(
 
 /// Deletes a display. Schedules that applied only to it are switched off, so
 /// that they do not silently match nothing.
-pub async fn remove(State(app): State<Ctx>, _: Admin, Id(id): Id) -> ApiResult<StatusCode> {
+pub async fn remove(State(app): State<Ctx>, admin: Admin, Id(id): Id) -> ApiResult<StatusCode> {
     app.db
-        .call(move |conn| {
+        .change(admin, "Removed display", Some(id), move |conn| {
             let tx = conn.transaction()?;
             if tx.execute("DELETE FROM devices WHERE id = ?1", [id])? == 0 {
                 return Err(ApiError::not_found("display"));
@@ -271,17 +271,20 @@ pub async fn remove(State(app): State<Ctx>, _: Admin, Id(id): Id) -> ApiResult<S
 }
 
 /// Withdraws the credential but keeps the display and its settings.
-pub async fn revoke(State(app): State<Ctx>, _: Admin, Id(id): Id) -> ApiResult<StatusCode> {
+pub async fn revoke(State(app): State<Ctx>, admin: Admin, Id(id): Id) -> ApiResult<StatusCode> {
     app.db
-        .call(move |c| {
-            match c.execute(
+        .change(
+            admin,
+            "Revoked display access",
+            Some(id),
+            move |c| match c.execute(
                 "UPDATE devices SET token_hash = NULL, offline_alert_at = NULL WHERE id = ?1",
                 [id],
             )? {
                 0 => Err(ApiError::not_found("display")),
                 _ => Ok(()),
-            }
-        })
+            },
+        )
         .await?;
     app.changed();
     Ok(StatusCode::NO_CONTENT)

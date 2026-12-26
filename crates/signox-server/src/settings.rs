@@ -78,12 +78,12 @@ fn given<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
 
 pub async fn update(
     State(app): State<Ctx>,
-    _: Admin,
+    admin: Admin,
     Input(change): Input<Change>,
 ) -> ApiResult<Json<Settings>> {
     let saved = app
         .db
-        .call(move |conn| {
+        .change(admin, "Updated settings", None, move |conn| {
             let tx = conn.transaction()?;
             let mut new = load(&tx)?;
             if let Some(timezone) = change.timezone {

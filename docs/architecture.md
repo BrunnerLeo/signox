@@ -28,6 +28,12 @@ milliseconds. A mutex on the blocking pool replaces a connection pool. WAL
 allows backups during operation; `synchronous=FULL` makes a confirmed change
 survive a power failure.
 
+**Dashboard writes recheck the session** under the database lock after
+receiving a body or running a long conversion. Removing an account cascades
+to its sessions. The same lock orders entries in the recent activity view.
+Only the actor, time, a fixed action label and an optional numeric ID are
+recorded. A trigger bounds the history at 500 entries.
+
 **Media are named by their SHA-256** on the server and on the player. The name
 proves the content, cannot contain a path, and makes duplicates visible. The
 content behind a media id never changes, so caches never go stale.
@@ -44,7 +50,11 @@ address of the administrator. E-mail would need SMTP, credentials and a
 template; chat services and ntfy accept a webhook and can forward.
 
 **The players update themselves, Android checks the signature.** The CMS only
-stores an APK and names its hash in the manifest. The player downloads it like
+stores one APK and names its hash in each eligible manifest. Both the
+manifest and the download use the same display restriction. For a test
+rollout the administrator can widen the offer only after that display reports
+the exact build. Promotion reuses the file and wakes waiting players. The
+player downloads it like
 media, into its own directory, and hands it to the package installer. Nothing
 in Signox decides whether a build is genuine: that is the signature check of
 Android against the installed app.
@@ -56,8 +66,10 @@ nothing about groups, so installed players need no update for them.
 **The player's secret becomes its credential.** The CMS creates a random
 secret and a short code for a pairing request. Only the player knows the
 secret; the administrator enters the code. On acceptance the hash of the secret
-moves to the display. Lost answers and repeated polls are harmless, and no
-credential is transferred later.
+moves to the display. The player saves the pending credential in app-private
+storage before showing a code. After a restart it asks about that same code
+and recovers an approval even if the original response never arrived. On
+revocation it clears the manifests, cached media, APK and unsent events.
 
 **Long polling with ETags.** The player asks for its manifest with the revision
 it has. The CMS answers when something changes, or after 50 seconds with 304.
@@ -94,7 +106,10 @@ content. Files are downloaded one after the other into `<sha256>.part`, resumed
 with range requests, hashed while they arrive, flushed and then renamed. Only
 when every file is present does pending replace active, through an atomic
 rename. Until then the old content plays, also across restarts. Unused files are
-deleted afterwards, except those still open in the player.
+deleted afterwards, except those still open in the player. Before a replacement
+goes live, reused files are hashed again if their modification time changed or
+the player process has restarted. A short in-memory record of verified files
+avoids reading the entire library on each retry.
 
 This is deliberately all-or-nothing. If one new file cannot be stored, the
 display stays with its old content and reports why.

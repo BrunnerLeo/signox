@@ -1,5 +1,8 @@
 # Benchmark report
 
+This is the historical 0.1.0 report. See the [0.2.0 release checks](../BENCHMARK_REPORT.md)
+for the current Docker, Android and performance results.
+
 State of 26 December 2026, version 0.1.0. This report separates what was run
 from what was not. It contains no self-assessment or score.
 

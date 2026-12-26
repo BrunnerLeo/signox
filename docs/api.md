@@ -22,12 +22,22 @@ the header `X-Signox-Request: 1`, which protects against cross-site requests.
 | `GET /api/setup` | – | `{"needed": true}` until an administrator exists (public) |
 | `POST /api/setup` | `setup_code`, `username`, `password` | Creates the administrator, sets the cookie (public) |
 | `POST /api/session` | `username`, `password` | Signs in, sets the cookie (public) |
-| `GET /api/session` | – | `{"username"}` |
+| `GET /api/session` | – | Username and `other_sessions`, the count of other active sessions for this account |
+| `DELETE /api/account/other-sessions` | – | Ends every other session for the current administrator (204) |
 | `DELETE /api/session` | – | Signs out |
 | `PUT /api/account/password` | `current_password`, `password` | Ends all other sessions |
+| `GET /api/admins` | – | List of `{id, username, created_at, current}` |
+| `POST /api/admins` | `username`, `password`, `current_password` | Creates another full administrator (201) |
+| `DELETE /api/admins/{id}` | `username`, `created_at`, `current_password` | Removes another account and ends its sessions (204) |
+| `GET /api/activity?before=<id>` | – | Up to 50 entries, newest first. Omit `before` for the latest page. |
 
 Password endpoints allow 5 attempts per address, then one every 12 seconds
 (`429` with `Retry-After`).
+
+Use the signed-in operator's password for `current_password`. A removal must
+match the listed username and creation time and cannot target the current
+account. Activity entries contain `id`, `at`, `actor`, `action` and an optional
+numeric `subject_id`. The CMS keeps the latest 500 entries.
 
 ### Media
 
@@ -143,9 +153,18 @@ seconds.
 
 | Request | Meaning |
 | --- | --- |
-| `GET /api/player-app` | The offered APK with `installed` of `displays`, or `null` |
-| `PUT /api/player-app?name=<file name>` | Upload; the request body is the APK, at most 200 MB |
+| `GET /api/player-app` | The offered APK, or `null` |
+| `PUT /api/player-app?name=<file name>` | Upload an APK as the request body, up to 200 MiB. Add `&pilot_device_id=7` to offer it only to paired display 7. Omit for all displays. |
+| `POST /api/player-app/promote` | Send `{"revision":"…"}` to offer the same APK to all displays after the pilot reports the matching hash. |
 | `DELETE /api/player-app` | Stops offering it |
+
+The offer includes `name`, `size`, `uploaded_at`, `sha256`, `revision`,
+`pilot_device_id` (null for all), counts `installed` and `displays`, and
+`targets` with `id`, `name`, reported `version` and `installed` per eligible
+paired display. A missing pilot leaves the offer restricted to zero displays.
+Use `expected=<revision>` on PUT and DELETE to avoid replacing a newer offer.
+Use `expected=none` for the first upload. A conflict returns 409
+`offer_changed` or `pilot_not_ready`. Fetch the offer again before retrying.
 
 ## Device API
 
@@ -181,7 +200,7 @@ for media outside the device's own manifest.
 Optional parts of the manifest: `device.menu_pin`, the digits that the player
 asks for before its menu opens, and `app` with `{"sha256", "size"}` of the APK
 that the display should run. `GET /api/device/app` returns that file, with
-`Range`. The player reports the hash of its installed APK as `app_sha256` in
+`Range`, or 404 if this display has no offer. The player reports the hash of its installed APK as `app_sha256` in
 its status.
 
 ### Status
@@ -189,7 +208,7 @@ its status.
 `POST /api/device/status` → `204`
 
 ```json
-{"app_version": "0.1.0", "os_version": "14", "revision": "…", "playback": "playing",
+{"app_version": "0.2.0", "os_version": "14", "revision": "…", "playback": "playing",
  "playlist_id": 1, "schedule_id": null, "media_id": 1,
  "cache_bytes": 61000, "free_bytes": 9000000000, "pending_bytes": 0,
  "sync_error": null, "clock_ms": 1767225600000,

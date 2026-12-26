@@ -36,7 +36,7 @@ const CSRF_HEADER: &str = "x-signox-request";
 // ---- Passwords -----------------------------------------------------------
 
 /// Argon2id with the crate defaults (19 MiB, 2 passes), as OWASP recommends.
-fn hash(password: &str) -> ApiResult<String> {
+pub(crate) fn hash(password: &str) -> ApiResult<String> {
     Argon2::default()
         .hash_password(password.as_bytes())
         .map(|h| h.to_string())
@@ -59,18 +59,24 @@ static DUMMY_HASH: LazyLock<String> =
 impl App {
     /// Runs password hashing off the async threads, at most two at a time to
     /// bound memory use.
-    async fn hashing<T: Send + 'static>(
+    pub(crate) async fn hashing<T: Send + 'static>(
         &self,
         f: impl FnOnce() -> T + Send + 'static,
     ) -> ApiResult<T> {
-        let _slot = self
+        // Keep the permit with the blocking job even if a disconnected
+        // client cancels the HTTP request while Argon2 is still running.
+        let slot = self
             .hash_slots
-            .acquire()
+            .clone()
+            .acquire_owned()
             .await
             .map_err(ApiError::internal)?;
-        tokio::task::spawn_blocking(f)
-            .await
-            .map_err(ApiError::internal)
+        tokio::task::spawn_blocking(move || {
+            let _slot = slot;
+            f()
+        })
+        .await
+        .map_err(ApiError::internal)
     }
 }
 
@@ -141,6 +147,58 @@ pub struct Admin {
     pub user_id: i64,
     pub username: String,
     token_hash: String,
+}
+
+impl Admin {
+    pub(crate) fn check(&self, conn: &Connection) -> ApiResult<()> {
+        let now = now_ms();
+        let active: bool = conn
+            .prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM sessions WHERE user_id = ?1 AND token_hash = ?2
+             AND created_at >= ?3 AND last_used_at >= ?4)",
+            )?
+            .query_row(
+                params![
+                    self.user_id,
+                    self.token_hash,
+                    now - SESSION_MAX_MS,
+                    now - SESSION_IDLE_MS
+                ],
+                |r| r.get(0),
+            )?;
+        if !active {
+            return Err(unauthenticated());
+        }
+        Ok(())
+    }
+
+    /// Sensitive actions require the acting administrator's password in
+    /// addition to the session. A reset invalidates that session as well.
+    pub(crate) async fn confirm(&self, app: &App, password: String) -> ApiResult<String> {
+        let user_id = self.user_id;
+        let current: String = app
+            .db
+            .call(move |c| {
+                c.query_row(
+                    "SELECT password_hash FROM users WHERE id = ?1",
+                    [user_id],
+                    |r| r.get(0),
+                )
+                .optional()?
+                .ok_or_else(unauthenticated)
+            })
+            .await?;
+        app.hashing(move || {
+            if password.len() > 1024 || !verify(&password, &current) {
+                return Err(ApiError::invalid(
+                    "current_password",
+                    "The current password is wrong.",
+                ));
+            }
+            Ok(current)
+        })
+        .await?
+    }
 }
 
 fn unauthenticated() -> ApiError {
@@ -235,9 +293,15 @@ impl FromRequestParts<Ctx> for Admin {
 }
 
 /// Starts a session and returns the response that carries its cookie.
-async fn start_session(app: &App, user_id: i64, username: String) -> ApiResult<Response> {
+async fn start_session(
+    app: &App,
+    user_id: i64,
+    username: String,
+    verified_hash: String,
+) -> ApiResult<Response> {
     let token = secret();
     let token_hash = sha256_hex(token.as_bytes());
+    let actor = username.clone();
     app.db
         .call(move |conn| {
             let now = now_ms();
@@ -245,11 +309,16 @@ async fn start_session(app: &App, user_id: i64, username: String) -> ApiResult<R
                 "DELETE FROM sessions WHERE created_at < ?1 OR last_used_at < ?2",
                 [now - SESSION_MAX_MS, now - SESSION_IDLE_MS],
             )?;
-            conn.execute(
+            // The password may have been reset while verification was running.
+            if conn.execute(
                 "INSERT INTO sessions (token_hash, user_id, created_at, last_used_at)
-                 VALUES (?1, ?2, ?3, ?3)",
-                params![token_hash, user_id, now],
-            )?;
+                 SELECT ?1, id, ?3, ?3 FROM users WHERE id = ?2 AND password_hash = ?4",
+                params![token_hash, user_id, now, verified_hash],
+            )? != 1
+            {
+                return Err(unauthenticated());
+            }
+            crate::activity::record(conn, &actor, "Signed in", None);
             Ok(())
         })
         .await?;
@@ -299,7 +368,7 @@ pub async fn setup(
     check_password_rules(&input.password)?;
     let password_hash = app.hashing(move || hash(&input.password)).await??;
     let stored = name.clone();
-    let user_id = app
+    let (user_id, verified_hash) = app
         .db
         .call(move |conn| {
             let tx = conn.transaction()?;
@@ -315,10 +384,10 @@ pub async fn setup(
             )?;
             let id = tx.last_insert_rowid();
             tx.commit()?;
-            Ok(id)
+            Ok((id, password_hash))
         })
         .await?;
-    start_session(&app, user_id, name).await
+    start_session(&app, user_id, name, verified_hash).await
 }
 
 #[derive(Deserialize)]
@@ -362,7 +431,7 @@ pub async fn login(
             user.filter(|_| ok)
         })
         .await?;
-    let Some((id, name, _)) = verified else {
+    let Some((id, name, verified_hash)) = verified else {
         tracing::warn!(%ip, "failed login");
         return Err(ApiError::new(
             StatusCode::UNAUTHORIZED,
@@ -370,16 +439,42 @@ pub async fn login(
             "The username or password is wrong.",
         ));
     };
-    start_session(&app, id, name).await
+    start_session(&app, id, name, verified_hash).await
 }
 
-pub async fn session(admin: Admin) -> Json<serde_json::Value> {
-    Json(json!({ "username": admin.username }))
+pub async fn session(State(app): State<Ctx>, admin: Admin) -> ApiResult<Json<serde_json::Value>> {
+    let count: i64 = app.db.call(move |c| {
+        let now = now_ms();
+        Ok(c.query_row("SELECT count(*) FROM sessions
+                        WHERE user_id = ?1 AND token_hash <> ?2 AND created_at >= ?3 AND last_used_at >= ?4",
+            params![admin.user_id, admin.token_hash, now - SESSION_MAX_MS, now - SESSION_IDLE_MS],
+            |r| r.get(0))?)
+    }).await?;
+    Ok(Json(
+        json!({ "username": admin.username, "other_sessions": count }),
+    ))
+}
+
+pub async fn logout_others(State(app): State<Ctx>, admin: Admin) -> ApiResult<StatusCode> {
+    app.db
+        .change(
+            admin.clone(),
+            "Signed out other sessions",
+            None,
+            move |conn| {
+                conn.execute(
+                    "DELETE FROM sessions WHERE user_id = ?1 AND token_hash <> ?2",
+                    params![admin.user_id, admin.token_hash],
+                )?;
+                Ok(StatusCode::NO_CONTENT)
+            },
+        )
+        .await
 }
 
 pub async fn logout(State(app): State<Ctx>, admin: Admin) -> ApiResult<Response> {
     app.db
-        .call(move |c| {
+        .change(admin.clone(), "Signed out", None, move |c| {
             Ok(c.execute(
                 "DELETE FROM sessions WHERE token_hash = ?1",
                 [admin.token_hash],
@@ -409,34 +504,19 @@ pub async fn change_password(
     app.limits.check(Limit::Password, ip)?;
     check_password_rules(&input.password)?;
     let user_id = admin.user_id;
-    let current: String = app
-        .db
-        .call(move |c| {
-            Ok(c.query_row(
-                "SELECT password_hash FROM users WHERE id = ?1",
-                [user_id],
-                |r| r.get(0),
-            )?)
-        })
-        .await?;
-    let new_hash = app
-        .hashing(move || {
-            if !verify(&input.current_password, &current) {
-                return Err(ApiError::invalid(
-                    "current_password",
-                    "The current password is wrong.",
-                ));
-            }
-            hash(&input.password)
-        })
-        .await??;
+    let current = admin.confirm(&app, input.current_password).await?;
+    let new_hash = app.hashing(move || hash(&input.password)).await??;
     app.db
-        .call(move |conn| {
+        .change(admin.clone(), "Changed password", None, move |conn| {
             let tx = conn.transaction()?;
-            tx.execute(
-                "UPDATE users SET password_hash = ?2 WHERE id = ?1",
-                params![user_id, new_hash],
-            )?;
+            if tx.execute(
+                "UPDATE users SET password_hash = ?2 WHERE id = ?1 AND password_hash = ?3
+                 AND EXISTS (SELECT 1 FROM sessions WHERE user_id = ?1 AND token_hash = ?4)",
+                params![user_id, new_hash, current, admin.token_hash],
+            )? != 1
+            {
+                return Err(unauthenticated());
+            }
             tx.execute(
                 "DELETE FROM sessions WHERE user_id = ?1 AND token_hash <> ?2",
                 params![user_id, admin.token_hash],
@@ -451,9 +531,27 @@ pub async fn change_password(
 // ---- Devices -------------------------------------------------------------
 
 /// An authenticated player.
+#[derive(Clone)]
 pub struct Device {
     pub id: i64,
     pub token_hash: Arc<str>,
+}
+
+impl Device {
+    /// A revocation or replacement can happen while a handler is reading
+    /// the request or waiting for the database. Check under the same lock
+    /// as the operation, including the credential and not just the id.
+    pub fn check(&self, conn: &Connection) -> ApiResult<()> {
+        let valid: bool = conn
+            .prepare_cached(
+                "SELECT EXISTS (SELECT 1 FROM devices WHERE id = ?1 AND token_hash = ?2)",
+            )?
+            .query_row(params![self.id, &*self.token_hash], |r| r.get(0))?;
+        if !valid {
+            return Err(device_revoked());
+        }
+        Ok(())
+    }
 }
 
 /// Tells a player that its credential is gone for good, as opposed to a 401
@@ -490,5 +588,59 @@ impl FromRequestParts<Ctx> for Device {
             .ok_or_else(device_revoked)?;
         app.seen(id);
         Ok(Self { id, token_hash })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::Config;
+
+    #[tokio::test]
+    async fn a_login_verified_before_password_reset_cannot_create_a_session_afterwards() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = Config::from_env().unwrap();
+        config.data_dir = dir.path().into();
+        let (app, _) = App::open(config).unwrap();
+        let (id, old) = app
+            .db
+            .call(|c| {
+                set_password(c, "admin", "first password")?;
+                let old = c.query_row("SELECT id, password_hash FROM users", [], |r| {
+                    Ok((r.get(0)?, r.get(1)?))
+                })?;
+                set_password(c, "admin", "second password")?;
+                Ok(old)
+            })
+            .await
+            .unwrap();
+        let err = start_session(&app, id, "admin".into(), old)
+            .await
+            .unwrap_err();
+        assert_eq!(err.status, StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_request_keeps_its_hash_slot_until_the_job_finishes() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = Config::from_env().unwrap();
+        config.data_dir = dir.path().into();
+        let (app, _) = App::open(config).unwrap();
+        let (started, ready) = tokio::sync::oneshot::channel();
+        let (finish, wait) = std::sync::mpsc::channel();
+        let worker = app.clone();
+        let task = tokio::spawn(async move {
+            worker
+                .hashing(move || {
+                    started.send(()).unwrap();
+                    let _ = wait.recv();
+                })
+                .await
+        });
+        ready.await.unwrap();
+        task.abort();
+        let _ = task.await;
+        assert_eq!(app.hash_slots.available_permits(), 1);
+        finish.send(()).unwrap();
     }
 }

@@ -1,10 +1,13 @@
 package org.signox.core
 
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -37,6 +40,20 @@ abstract class EndToEnd {
 
     protected val playerDir: File by lazy { temp.newFolder("player") }
     protected fun player(free: () -> Long = { Long.MAX_VALUE }) = HeadlessPlayer(playerDir, free).closing()
+
+    /** A ZIP with deterministic bytes. The cut-connection test needs a
+     * payload that remains large after DEFLATE. */
+    protected fun appZip(build: Int, bytes: Int = 100): ByteArray {
+        val output = ByteArrayOutputStream()
+        ZipOutputStream(output).use { zip ->
+            for (name in listOf("AndroidManifest.xml", "classes.dex")) {
+                zip.putNextEntry(ZipEntry(name).apply { time = 1700000000000L })
+                zip.write(kotlin.random.Random(build).nextBytes(if (name == "classes.dex") bytes else 40))
+                zip.closeEntry()
+            }
+        }
+        return output.toByteArray()
+    }
 
     /** Random content behind a valid MP4 header, for larger downloads. */
     protected fun bigVideo(name: String, bytes: Int): File {
@@ -104,6 +121,43 @@ class AcceptanceTest : EndToEnd() {
 }
 
 class InterruptionTest : EndToEnd() {
+    @Test
+    fun `a pairing confirmed during an outage survives a player restart`() {
+        val link = Network(cms.port).closing()
+        val first = player()
+        first.agent.connect(link.url, null)
+        first.agent.start()
+        await("code") { (first.agent.phase as? Phase.Pairing)?.code != null }
+        val code = (first.agent.phase as Phase.Pairing).code!!
+        link.connected = false
+        cms.pair(code)
+        first.close()
+        val restarted = player()
+        link.connected = true
+        restarted.agent.start()
+        await("resume pairing", 5) { restarted.agent.active != null }
+        assertEquals(Phase.Ready, restarted.agent.phase)
+    }
+
+    @Test
+    fun `a new playlist cannot activate with a damaged cached file of the right size`() {
+        val red = cms.upload(fixture("red-2s.mp4"))
+        val blue = cms.upload(fixture("blue-3s.mp4"))
+        val loop = cms.playlist("Loop", red)
+        cms.default(loop)
+        val first = player()
+        first.pairWith(cms)
+        val original = first.agent.active!!.media.getValue(red)
+        val file = first.store.file(original)
+        first.close()
+        file.writeBytes(ByteArray(original.size.toInt()))
+        cms.change(loop, "Loop", blue, red)
+        val second = player()
+        second.agent.start()
+        await("the changed playlist") { second.playing().size == 2 }
+        assertArrayEquals(fixture("red-2s.mp4").readBytes(), file.readBytes())
+    }
+
     @Test
     fun `old content plays until the new download is complete and verified`() {
         val network = Network(cms.port).closing()
@@ -217,10 +271,13 @@ class LimitsTest : EndToEnd() {
         val id = player.pairWith(cms)
         await("content") { player.playing().isNotEmpty() }
         val old = player.state.connection!!.token
+        player.agent.inUse = player.agent.active!!.media.values
+        val leftover = File(playerDir, "update/old.part").also { it.writeText("interrupted") }
         cms.call("DELETE", "/api/devices/$id/credential")
         await("a new code") { (player.agent.phase as? Phase.Pairing)?.code != null }
         assertNull(player.agent.active)
         assertEquals(0L, player.store.usedBytes())
+        assertFalse(leftover.exists())
         cms.pair((player.agent.phase as Phase.Pairing).code!!)
         await("content again") { player.playing().isNotEmpty() }
         assertNotEquals(old, player.state.connection!!.token)
@@ -232,7 +289,7 @@ class LimitsTest : EndToEnd() {
         val player = player()
         val id = player.pairWith(cms, network.url)
         val app = { JSONObject(cms.call("GET", "/api/player-app")) }
-        val apk = "PK\u0003\u0004 AndroidManifest.xml classes.dex ".toByteArray() + ByteArray(400_000) { (it % 251).toByte() }
+        val apk = appZip(1, 400_000)
 
         // The connection breaks in the middle; the download continues.
         network.cutAfter = 150_000
@@ -254,7 +311,7 @@ class LimitsTest : EndToEnd() {
             attempts++
             throw java.io.IOException("it is older than the installed version")
         }
-        cms.offerApp(apk + 1)
+        cms.offerApp(appZip(2))
         await("the reason reaches the CMS") { "it is older than the installed version" in cms.call("GET", "/api/devices/$id/events") }
         cms.default(cms.playlist("Loop", cms.upload(fixture("red-2s.mp4"))))
         await("content still arrives") { player.playing() == listOf("red-2s.mp4") }
@@ -272,7 +329,7 @@ class LimitsTest : EndToEnd() {
         // Both arrive in one answer of the CMS.
         network.connected = false
         cms.default(cms.playlist("Loop", cms.upload(fixture("red-2s.mp4"))))
-        cms.offerApp("PK\u0003\u0004 AndroidManifest.xml classes.dex first".toByteArray())
+        cms.offerApp(appZip(1))
         network.connected = true
         await("the app is handed over") { playingAtInstall.isNotEmpty() }
         assertEquals(listOf(listOf("red-2s.mp4")), playingAtInstall)
@@ -287,7 +344,7 @@ class LimitsTest : EndToEnd() {
             attempts++
             throw SecurityException("installations are not allowed on this device")
         }
-        val apk = "PK\u0003\u0004 AndroidManifest.xml classes.dex ".toByteArray()
+        val apk = appZip(1)
         cms.offerApp(apk)
         await("the reason reaches the CMS") { "installations are not allowed" in cms.call("GET", "/api/devices/$id/events") }
         val red = cms.upload(fixture("red-2s.mp4"))
@@ -305,12 +362,12 @@ class LimitsTest : EndToEnd() {
         await("the restarted player synchronises") { restarted.playing().size == 2 }
         assertEquals(1, attempts)
         // Another build, or the same one offered anew, gets its own attempt.
-        cms.offerApp(apk + 1)
+        cms.offerApp(appZip(2))
         await("the other build is handed over") { attempts == 2 }
         cms.call("DELETE", "/api/player-app")
         cms.change(loop, "Loop", red)
         await("the offer is gone") { restarted.playing().size == 1 }
-        cms.offerApp(apk + 1)
+        cms.offerApp(appZip(2))
         await("the build that is offered again is handed over") { attempts == 3 }
     }
 

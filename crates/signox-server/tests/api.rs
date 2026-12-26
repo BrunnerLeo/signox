@@ -332,12 +332,28 @@ async fn login_attempts_are_limited_per_address() {
             .unwrap();
         send(&cms.router, request)
     };
-    for _ in 0..5 {
-        attempt("10.0.0.1").await.expect(401);
+    // Send one burst. Waiting for five sequential Argon2 checks can take
+    // longer than the 12-second refill interval on a busy machine.
+    let (a, b, c, d, e, f, other) = tokio::join!(
+        attempt("10.0.0.1"),
+        attempt("10.0.0.1"),
+        attempt("10.0.0.1"),
+        attempt("10.0.0.1"),
+        attempt("10.0.0.1"),
+        attempt("10.0.0.1"),
+        attempt("10.0.0.2"),
+    );
+    let mut blocked = 0;
+    for reply in [a, b, c, d, e, f] {
+        if reply.status == StatusCode::TOO_MANY_REQUESTS {
+            blocked += 1;
+            assert!(reply.headers.contains_key("retry-after"));
+        } else {
+            reply.error(401, "bad_credentials");
+        }
     }
-    let blocked = attempt("10.0.0.1").await.expect(429);
-    assert!(blocked.headers.contains_key("retry-after"));
-    attempt("10.0.0.2").await.expect(401);
+    assert_eq!(blocked, 1);
+    other.error(401, "bad_credentials");
 }
 
 #[tokio::test]
@@ -362,6 +378,112 @@ async fn changing_the_password_ends_other_sessions() {
 }
 
 #[tokio::test]
+async fn signing_out_while_uploading_prevents_publication() {
+    use tokio_stream::StreamExt;
+    let cms = Cms::new().await;
+    let logout = cms
+        .request("DELETE", "/api/session")
+        .body(Body::empty())
+        .unwrap();
+    let router = cms.router.clone();
+    let body = tokio_stream::once(logout).then(move |request| {
+        let router = router.clone();
+        async move {
+            send(&router, request).await.expect(204);
+            Ok::<_, std::io::Error>(fixture("poster.png"))
+        }
+    });
+    let request = cms
+        .request("POST", "/api/media?name=stale.png")
+        .body(Body::from_stream(body))
+        .unwrap();
+    send(&cms.router, request)
+        .await
+        .error(401, "unauthenticated");
+    assert_eq!(
+        std::fs::read_dir(cms.dir.path().join("data/media"))
+            .unwrap()
+            .count(),
+        0
+    );
+}
+
+#[tokio::test]
+async fn administrator_removal_revokes_sessions_and_keeps_history_without_content_or_secrets() {
+    let mut cms = Cms::new().await;
+    let admins = "/api/admins";
+    let first = cms.get(admins).await.expect(200).json();
+    assert_eq!(first[0]["current"], true);
+    let account =
+        json!({"username":"operator","password":"testing password","current_password":PASSWORD});
+    let created = cms.call("POST", admins, account).await.expect(201).json();
+    let id = created["id"].as_i64().unwrap();
+    let original = cms.cookie.clone();
+    let login = json!({"username":"operator","password":"testing password"});
+    let second = cookie(&cms.call("POST", "/api/session", login).await.expect(200));
+    cms.cookie.clone_from(&second);
+    cms.playlist("Private content label", &[]).await;
+    cms.cookie = original;
+    let confirmation = json!({"username":"operator","created_at":created["created_at"],"current_password":PASSWORD});
+    cms.call("DELETE", &format!("{admins}/{id}"), confirmation)
+        .await
+        .expect(204);
+    let listed = cms.get(admins).await.expect(200).json();
+    assert_eq!(listed.as_array().unwrap().len(), 1);
+    let history = cms.get("/api/activity").await.expect(200).json();
+    assert_eq!(history[0]["action"], "Removed administrator");
+    assert_eq!(history[1]["actor"], "operator");
+    assert_eq!(history[1]["action"], "Created playlist");
+    let before = history[1]["id"].as_i64().unwrap();
+    let older = cms
+        .get(&format!("/api/activity?before={before}"))
+        .await
+        .expect(200)
+        .json();
+    assert!(older[0]["id"].as_i64().unwrap() < before);
+    let everything = format!("{created}{listed}{history}");
+    for secret in [
+        PASSWORD,
+        "testing password",
+        "Private content label",
+        "password_hash",
+        "$argon2",
+        &second,
+    ] {
+        assert!(!everything.contains(secret));
+    }
+    cms.cookie = second;
+    cms.get("/api/settings").await.error(401, "unauthenticated");
+}
+
+#[tokio::test]
+async fn managing_administrators_needs_password_confirmation_and_cannot_remove_self() {
+    let cms = Cms::new().await;
+    let admins = "/api/admins";
+    let account =
+        json!({"username":"operator","password":"new password","current_password":"wrong"});
+    assert_eq!(
+        cms.call("POST", admins, account)
+            .await
+            .error(422, "invalid")["field"],
+        "current_password"
+    );
+    let account = json!({"username":"ADMIN","password":"new password","current_password":PASSWORD});
+    assert_eq!(
+        cms.call("POST", admins, account)
+            .await
+            .error(422, "invalid")["field"],
+        "username"
+    );
+    let me = &cms.get(admins).await.json()[0];
+    let input = json!({"username":me["username"],"created_at":me["created_at"],"current_password":PASSWORD});
+    cms.call("DELETE", &format!("{admins}/{}", me["id"]), input)
+        .await
+        .error(409, "cannot_remove_self");
+    assert_eq!(cms.get(admins).await.json().as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
 async fn every_management_endpoint_needs_a_session() {
     let mut cms = Cms::new().await;
     let (_, token) = cms.pair("TV").await;
@@ -370,6 +492,11 @@ async fn every_management_endpoint_needs_a_session() {
         ("GET", "/api/session"),
         ("DELETE", "/api/session"),
         ("PUT", "/api/account/password"),
+        ("GET", "/api/admins"),
+        ("POST", "/api/admins"),
+        ("DELETE", "/api/admins/1"),
+        ("GET", "/api/activity"),
+        ("DELETE", "/api/account/other-sessions"),
         ("GET", "/api/overview"),
         ("GET", "/api/settings"),
         ("PUT", "/api/settings"),
@@ -393,6 +520,7 @@ async fn every_management_endpoint_needs_a_session() {
         ("GET", "/api/player-app"),
         ("PUT", "/api/player-app?name=a.apk"),
         ("DELETE", "/api/player-app"),
+        ("POST", "/api/player-app/promote"),
         ("GET", "/api/groups"),
         ("POST", "/api/groups"),
         ("PUT", "/api/groups/1"),
@@ -919,6 +1047,40 @@ async fn a_revoked_device_loses_access_and_can_be_replaced() {
 }
 
 #[tokio::test]
+async fn revocation_during_a_slow_status_upload_rejects_the_body() {
+    use tokio_stream::StreamExt;
+    let cms = Cms::new().await;
+    let (id, token) = cms.pair("Lobby").await;
+    let revoke = cms
+        .request("DELETE", &format!("/api/devices/{id}/credential"))
+        .body(Body::empty())
+        .unwrap();
+    let router = cms.router.clone();
+    // Axum authenticates the request before reading the first byte.
+    let report = tokio_stream::once(revoke).then(move |request| {
+        let router = router.clone();
+        async move {
+            send(&router, request).await.expect(204);
+            Ok::<_, std::io::Error>(
+                json!({"app_version":"stale","os_version":"14",
+                "playback":"idle","cache_bytes":1,"free_bytes":2,"pending_bytes":0,
+                "clock_ms":0,"events":[{"at":1,"code":"late","message":"stale"}]})
+                .to_string(),
+            )
+        }
+    });
+    let request = Request::post("/api/device/status")
+        .header("authorization", format!("Bearer {token}"))
+        .header("content-type", "application/json")
+        .body(Body::from_stream(report))
+        .unwrap();
+    send(&cms.router, request)
+        .await
+        .error(401, "device_revoked");
+    assert!(cms.get(&format!("/api/devices/{id}")).await.json()["status"].is_null());
+}
+
+#[tokio::test]
 async fn long_polling_answers_on_change_revocation_and_shutdown() {
     let cms = Cms::new().await;
     let (id, token) = cms.pair("TV").await;
@@ -944,11 +1106,24 @@ async fn long_polling_answers_on_change_revocation_and_shutdown() {
             .await
             .expect("answers at once")
     };
-    let playlist = cms.playlist("P", &[]).await;
+    let file = cms.media("poster.png").await;
+    let playlist = cms.playlist("P", &[file]).await;
     let changed = delayed(Box::pin(cms.assign(id, Some(playlist))), &etag)
         .await
         .expect(200);
     assert_eq!(changed.json()["default_playlist"], playlist);
+    let etag = changed.headers["etag"].to_str().unwrap().to_owned();
+    let rename = async {
+        cms.call(
+            "PATCH",
+            &format!("/api/media/{file}"),
+            json!({"name":"New poster"}),
+        )
+        .await
+        .expect(200);
+    };
+    let changed = delayed(Box::pin(rename), &etag).await.expect(200);
+    assert_eq!(changed.json()["media"][0]["name"], "New poster");
     let etag = changed.headers["etag"].to_str().unwrap().to_owned();
     let revoke = async {
         drop(
@@ -1137,7 +1312,9 @@ async fn backups_restore_completely_and_reject_damage() {
         .unwrap()
         .unwrap()
         .path();
+    assert_eq!(backup::verify(&saved).unwrap(), 1);
     std::fs::write(&file, "damaged").unwrap();
+    assert!(backup::verify(&saved).unwrap_err().contains("damaged"));
     let fresh = TempDir::new().unwrap();
     assert!(
         backup::restore(fresh.path(), &saved, false)
@@ -1502,9 +1679,124 @@ async fn a_schedule_for_a_group_reaches_exactly_its_displays() {
 
 // ---- App for the players -------------------------------------------------------
 
-/// Has the two entries that every APK has; enough for the check on upload.
+/// A real ZIP, with a different payload per build. Only Android can verify
+/// that a particular APK is an installable upgrade for the paired player.
 fn apk(tag: &str) -> Vec<u8> {
-    format!("PK\x03\x04 AndroidManifest.xml classes.dex {tag}").into_bytes()
+    use std::io::Write;
+    let mut out = Vec::new();
+    let mut zip = rawzip::ZipArchiveWriter::new(&mut out);
+    for path in ["AndroidManifest.xml", "classes.dex"] {
+        let (mut file, config) = zip.new_file(path).start().unwrap();
+        let mut writer = config.wrap(&mut file);
+        writer.write_all(tag.as_bytes()).unwrap();
+        let (_, desc) = writer.finish().unwrap();
+        file.finish(desc).unwrap();
+    }
+    zip.finish().unwrap();
+    out
+}
+
+#[tokio::test]
+async fn invalid_apks_cannot_replace_the_last_offer() {
+    let cms = Cms::new().await;
+    let put = async |data: Vec<u8>| {
+        let request = cms
+            .request("PUT", "/api/player-app?name=test.apk")
+            .body(data.into())
+            .unwrap();
+        send(&cms.router, request).await
+    };
+    let first = put(apk("original")).await.expect(200).json();
+    let mut truncated = apk("truncated");
+    truncated.truncate(truncated.len() - 10);
+    let mut mismatched = apk("different local and directory names");
+    mismatched[30] = b'Z';
+    for bytes in [
+        b"PK\x03\x04 AndroidManifest.xml classes.dex".to_vec(),
+        truncated,
+        mismatched,
+        apk(""),
+    ] {
+        put(bytes).await.error(422, "unsupported_media");
+    }
+    assert_eq!(cms.get("/api/player-app").await.json(), first);
+}
+
+#[tokio::test]
+async fn an_update_can_be_tried_on_one_display_before_rollout() {
+    let cms = Cms::new().await;
+    let (pilot, first) = cms.pair("Workshop").await;
+    let (_, second) = cms.pair("Lobby").await;
+    let put = async |query: &str| {
+        let path = format!("/api/player-app?name=upgrade.apk&{query}");
+        let request = cms.request("PUT", &path).body(apk("pilot").into()).unwrap();
+        send(&cms.router, request).await
+    };
+    let promote = async |revision: &Value| {
+        cms.call(
+            "POST",
+            "/api/player-app/promote",
+            json!({"revision":revision}),
+        )
+        .await
+    };
+    put("pilot_device_id=999").await.error(422, "invalid");
+    put("pilot_devce_id=1").await.expect(400);
+    let allowed = put(&format!("pilot_device_id={pilot}&expected=none"))
+        .await
+        .expect(200)
+        .json();
+    assert_eq!(allowed["displays"], 1);
+    assert_eq!(allowed["targets"][0]["name"], "Workshop");
+    assert_eq!(allowed["pilot_device_id"], pilot);
+    let endpoint = "/api/device/manifest";
+    let manifest = cms.device(&first, endpoint, &[]).await.expect(200).json();
+    assert_eq!(manifest["app"]["sha256"], allowed["sha256"]);
+    cms.device(&first, "/api/device/app", &[]).await.expect(200);
+    let withheld = cms.device(&second, endpoint, &[]).await.expect(200);
+    assert!(withheld.json().get("app").is_none());
+    cms.device(&second, "/api/device/app", &[])
+        .await
+        .expect(404);
+    promote(&allowed["revision"])
+        .await
+        .error(409, "pilot_not_ready");
+    put("expected=none").await.error(409, "offer_changed");
+
+    let post_status = Request::post("/api/device/status")
+        .header("authorization", format!("Bearer {first}"))
+        .header("content-type", "application/json")
+        .body(
+            json!({"app_version":"0.2.0","app_sha256":allowed["sha256"],"os_version":"14",
+          "playback":"idle","cache_bytes":1,"free_bytes":2,"pending_bytes":0,"clock_ms":0})
+            .to_string()
+            .into(),
+        )
+        .unwrap();
+    send(&cms.router, post_status).await.expect(204);
+    promote(&json!("stale")).await.error(409, "offer_changed");
+    let all = promote(&allowed["revision"]).await.expect(200).json();
+    assert_eq!(all["displays"], 2);
+    assert_eq!(all["installed"], 1);
+    assert_eq!(all["sha256"], allowed["sha256"]);
+    assert_ne!(all["revision"], allowed["revision"]);
+    let etag = withheld.headers["etag"].to_str().unwrap();
+    let now = cms
+        .device(&second, endpoint, &[("if-none-match", etag)])
+        .await
+        .expect(200);
+    assert_eq!(now.json()["app"], manifest["app"]);
+    cms.device(&second, "/api/device/app", &[])
+        .await
+        .expect(200);
+    let old = format!(
+        "/api/player-app?expected={}",
+        allowed["revision"].as_str().unwrap()
+    );
+    cms.call("DELETE", &old, Value::Null)
+        .await
+        .error(409, "offer_changed");
+    assert_eq!(cms.get("/api/player-app").await.json(), all);
 }
 
 #[tokio::test]
@@ -1568,13 +1860,9 @@ async fn an_uploaded_app_is_offered_to_the_players_and_survives_a_backup() {
         manifest["app"],
         json!({"sha256": sha, "size": apk("one").len()})
     );
-    assert_eq!(
-        cms.device(&token, "/api/device/app", &[])
-            .await
-            .expect(200)
-            .body,
-        apk("one")
-    );
+    let file = cms.device(&token, "/api/device/app", &[]).await.expect(200);
+    assert_eq!(file.headers["cache-control"], "no-store");
+    assert_eq!(file.body, apk("one"));
     assert_eq!(
         cms.device(&token, "/api/device/app", &[("range", "bytes=4-")])
             .await
@@ -1638,6 +1926,7 @@ async fn an_uploaded_app_is_offered_to_the_players_and_survives_a_backup() {
         .unwrap()
         .path();
     std::fs::write(file, "damaged").unwrap();
+    assert!(backup::verify(&saved).unwrap_err().contains("damaged"));
     assert!(
         backup::restore(TempDir::new().unwrap().path(), &saved, false)
             .unwrap_err()
@@ -1672,6 +1961,33 @@ fn stand_in(dir: &Path, script: &str) -> std::path::PathBuf {
     .unwrap();
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
     path
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn converted_files_obey_the_upload_limit_even_if_the_source_is_small() {
+    let scripts = TempDir::new().unwrap();
+    let ffmpeg = stand_in(
+        scripts.path(),
+        &format!(
+            "cp '{}/../../testdata/media/red-2s.mp4' \"$last\"",
+            env!("CARGO_MANIFEST_DIR")
+        ),
+    );
+    let cms = Cms::with(|config| {
+        config.ffmpeg = Some(ffmpeg);
+        config.max_upload_bytes = 1024;
+    })
+    .await;
+    let avi = b"RIFF\x10\0\0\0AVI LIST\0\0\0\0 a short file".to_vec();
+    cms.upload("old.avi", avi).await.error(413, "too_large");
+    assert_eq!(cms.get("/api/media").await.json(), json!([]));
+    assert_eq!(
+        std::fs::read_dir(cms.dir.path().join("data/tmp"))
+            .unwrap()
+            .count(),
+        0
+    );
 }
 
 #[cfg(unix)]
@@ -1825,4 +2141,67 @@ async fn real_ffmpeg_converts_avi_without_upscaling() {
     assert_eq!(media["codec"], "avc1");
     assert_eq!(media["width"], 320);
     assert_eq!(media["height"], 180);
+}
+
+#[tokio::test]
+async fn backup_does_not_remove_existing_staging_directories_or_replace_with_a_newer_database() {
+    let cms = Cms::new().await;
+    let base = TempDir::new().unwrap();
+    let path = base.path().join("archive");
+    let other = base.path().join("archive.partial");
+    std::fs::create_dir(&other).unwrap();
+    std::fs::write(other.join("keep"), "original").unwrap();
+    backup::create(&cms.app.config.data_dir, &path).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(other.join("keep")).unwrap(),
+        "original"
+    );
+
+    let data = base.path().join("destination");
+    backup::restore(&data, &path, false).unwrap();
+    let original = std::fs::read(data.join("signox.db")).unwrap();
+    rusqlite::Connection::open(path.join("signox.db"))
+        .unwrap()
+        .pragma_update(None, "user_version", 100_000)
+        .unwrap();
+    assert!(backup::restore(&data, &path, true).is_err());
+    assert_eq!(std::fs::read(data.join("signox.db")).unwrap(), original);
+}
+
+#[tokio::test]
+async fn rotation_keeps_the_newest_valid_snapshots_and_skips_unrelated_directories() {
+    let cms = Cms::new().await;
+    let data = &cms.app.config.data_dir;
+    let root = TempDir::new().unwrap();
+    let snapshot = |n: u32| root.path().join(format!("signox-20261226-{n:06}"));
+    std::fs::create_dir(snapshot(0)).unwrap();
+    assert!(backup::rotate(data, &snapshot(1), 0).is_err());
+    assert!(backup::rotate(data, &root.path().join("custom"), 1).is_err());
+    backup::rotate(data, &snapshot(1), 2).unwrap();
+    backup::rotate(data, &snapshot(2), 2).unwrap();
+    assert!(backup::rotate(data, &snapshot(2), 1).is_err());
+    assert!(snapshot(1).exists());
+    backup::rotate(data, &snapshot(3), 2).unwrap();
+    assert!(snapshot(0).exists());
+    assert!(!snapshot(1).exists());
+    assert_eq!(backup::verify(&snapshot(2)).unwrap(), 0);
+    assert_eq!(backup::verify(&snapshot(3)).unwrap(), 0);
+}
+
+#[tokio::test]
+async fn administrators_can_end_other_sessions_without_losing_their_own() {
+    let mut cms = Cms::new().await;
+    let original = cms.cookie.clone();
+    let login = json!({"username": "admin", "password": PASSWORD});
+    cms.cookie = cookie(&cms.call("POST", "/api/session", login).await.expect(200));
+    assert_eq!(cms.get("/api/session").await.json()["other_sessions"], 1);
+    cms.call("DELETE", "/api/account/other-sessions", Value::Null)
+        .await
+        .expect(204);
+    assert_eq!(
+        cms.get("/api/session").await.expect(200).json()["other_sessions"],
+        0
+    );
+    cms.cookie = original;
+    cms.get("/api/session").await.expect(401);
 }

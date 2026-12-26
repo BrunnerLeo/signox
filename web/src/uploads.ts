@@ -1,5 +1,5 @@
 import { useEffect, useState } from "preact/hooks";
-import { type Media, requestHeaders, thumbnailUrl, toError } from "./api";
+import { contentUrl, type Media, requestHeaders, thumbnailUrl, toError } from "./api";
 
 export interface Upload {
   id: number;
@@ -20,6 +20,7 @@ interface Job extends Upload {
 // not in a component.
 let jobs: Job[] = [];
 let nextId = 1;
+let completed = 0;
 let running = false;
 const listeners = new Set<() => void>();
 const publish = () => listeners.forEach((listener) => listener());
@@ -33,12 +34,11 @@ function change(job: Job, values: Partial<Job>): void {
 export function useUploads(onFinished: () => void): Upload[] {
   const [list, setList] = useState<Upload[]>(jobs);
   useEffect(() => {
-    let done = jobs.filter((j) => j.state === "done").length;
+    let done = completed;
     const listener = () => {
       setList(jobs);
-      const nowDone = jobs.filter((j) => j.state === "done").length;
-      if (nowDone > done) onFinished();
-      done = nowDone;
+      if (done !== completed) onFinished();
+      done = completed;
     };
     listeners.add(listener);
     return () => void listeners.delete(listener);
@@ -46,11 +46,18 @@ export function useUploads(onFinished: () => void): Upload[] {
   return list;
 }
 
-export function addUploads(files: Iterable<File>): void {
-  for (const file of files) {
-    jobs = [...jobs, { id: nextId++, name: file.name, file, state: "waiting", progress: 0 }];
-  }
+export function addUploads(files: Iterable<File>): number[] {
+  const added = Array.from(files, (file): Job => ({ id: nextId++, name: file.name, file, state: "waiting", progress: 0 }));
+  jobs = jobs.concat(added);
   publish();
+  void run();
+  return added.map((j) => j.id);
+}
+
+export function retryUpload(id: number): void {
+  const job = jobs.find((j) => j.id === id && j.state === "failed");
+  if (!job) return;
+  change(job, { state: "waiting", progress: 0, error: undefined });
   void run();
 }
 
@@ -70,16 +77,22 @@ async function run(): Promise<void> {
     const current = job;
     try {
       // Read the picture first, while the connection is still idle.
-      const thumbnail = await makeThumbnail(current.file).catch(() => null);
+      let thumbnail = await makeThumbnail(current.file).catch(() => null);
       if (!jobs.includes(current)) continue;
       const media = await send(current);
+      // When the browser could not decode the original, try the converted
+      // stream with a range request, without fetching a second complete copy.
+      if (!thumbnail && media.converted) thumbnail = await makeThumbnail(contentUrl(media.id)).catch(() => null);
       if (thumbnail) {
-        await fetch(thumbnailUrl(media.id), { method: "PUT", headers: requestHeaders, body: thumbnail }).catch(() => {});
+        await fetch(thumbnailUrl(media.id), {
+          method: "PUT", headers: requestHeaders, body: thumbnail, signal: AbortSignal.timeout(15_000),
+        }).catch(() => {});
       }
-      change(current, { state: "done", progress: 1, converted: media.converted });
+      completed++;
+      change(current, { state: "done", progress: 1, converted: media.converted, cancel: undefined });
       setTimeout(() => dismissUpload(current.id), 4000);
     } catch (e) {
-      if (jobs.includes(current)) change(current, { state: "failed", error: (e as Error).message });
+      if (jobs.includes(current)) change(current, { state: "failed", error: (e as Error).message, cancel: undefined });
     }
   }
   running = false;
@@ -91,11 +104,21 @@ function send(job: Job): Promise<Media & { converted?: boolean }> {
     const xhr = new XMLHttpRequest();
     xhr.open("POST", `/api/media?name=${encodeURIComponent(job.name)}`);
     for (const [name, value] of Object.entries(requestHeaders)) xhr.setRequestHeader(name, value);
-    xhr.upload.onprogress = (e) => change(job, { progress: e.loaded / e.total });
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable && e.total > 0) change(job, { progress: e.loaded / e.total });
+    };
     xhr.upload.onload = () => change(job, { state: "checking" });
-    xhr.onload = () =>
-      xhr.status === 201 ? resolve(JSON.parse(xhr.responseText)) : reject(toError(xhr.status, xhr.responseText));
-    xhr.onerror = () => reject(new Error("The connection was lost. Upload the file again."));
+    xhr.onload = () => {
+      if (xhr.status !== 201) return reject(toError(xhr.status, xhr.responseText));
+      try {
+        const media = JSON.parse(xhr.responseText);
+        if (Number.isSafeInteger(media?.id) && media.id > 0) return resolve(media);
+      } catch {
+        // A proxy can replace even a successful response with HTML.
+      }
+      reject(new Error("The server did not confirm the upload. Check the library before retrying."));
+    };
+    xhr.onerror = () => reject(new Error("The connection was lost. Check your connection and retry."));
     xhr.onabort = () => reject(new Error("Cancelled"));
     change(job, { state: "sending", cancel: () => xhr.abort() });
     xhr.send(job.file);
@@ -104,23 +127,24 @@ function send(job: Job): Promise<Media & { converted?: boolean }> {
 
 const THUMB_SIZE = 480;
 
-async function makeThumbnail(file: File): Promise<Blob | null> {
-  const url = URL.createObjectURL(file);
+async function makeThumbnail(file: File | string): Promise<Blob | null> {
+  const url = typeof file === "string" ? file : URL.createObjectURL(file);
+  let video: HTMLVideoElement | undefined;
   try {
     let source: HTMLImageElement | HTMLVideoElement;
     let size: [number, number];
-    if (file.type.startsWith("image/")) {
+    if (typeof file !== "string" && file.type.startsWith("image/")) {
       const image = new Image();
       image.src = url;
       await image.decode();
       source = image;
       size = [image.naturalWidth, image.naturalHeight];
     } else {
-      const video = document.createElement("video");
+      video = document.createElement("video");
       video.muted = true;
-      video.preload = "auto";
-      await once(video, "loadeddata", () => (video.src = url));
-      await once(video, "seeked", () => (video.currentTime = Math.min(1, video.duration / 3)));
+      video.preload = "metadata";
+      await once(video, "loadedmetadata", (v) => (v.src = url));
+      await once(video, "seeked", (v) => (v.currentTime = Math.min(1, v.duration / 3)));
       source = video;
       size = [video.videoWidth, video.videoHeight];
     }
@@ -131,15 +155,25 @@ async function makeThumbnail(file: File): Promise<Blob | null> {
     canvas.getContext("2d")!.drawImage(source, 0, 0, canvas.width, canvas.height);
     return await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.8));
   } finally {
-    URL.revokeObjectURL(url);
+    if (video) {
+      video.removeAttribute("src");
+      video.load();
+    }
+    if (typeof file !== "string") URL.revokeObjectURL(url);
   }
 }
 
-function once(target: HTMLVideoElement, event: string, start: () => void): Promise<void> {
-  return new Promise((resolve, reject) => {
-    setTimeout(() => reject(new Error("timeout")), 8000);
-    target.addEventListener(event, () => resolve(), { once: true });
-    target.addEventListener("error", () => reject(new Error("unsupported")), { once: true });
-    start();
+function once(target: HTMLVideoElement, event: string, start: (video: HTMLVideoElement) => void): Promise<void> {
+  const controller = new AbortController();
+  const options = { signal: controller.signal };
+  let timer: ReturnType<typeof setTimeout>;
+  return new Promise<void>((resolve, reject) => {
+    timer = setTimeout(() => reject(new Error("timeout")), 8000);
+    target.addEventListener(event, () => resolve(), options);
+    target.addEventListener("error", () => reject(new Error("unsupported")), options);
+    start(target);
+  }).finally(() => {
+    clearTimeout(timer);
+    controller.abort();
   });
 }

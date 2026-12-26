@@ -152,11 +152,6 @@ class Agent(
             forget()
             state.connection = connection
         }
-        // Messages for the old server are none of the new one's business.
-        lock.withLock {
-            events.clear()
-            saveEvents()
-        }
         listener.onContent()
         if (restart) start()
     }
@@ -282,22 +277,34 @@ class Agent(
     }
 
     private fun pair(session: Session, client: CmsClient, connection: Connection) {
-        val offer = client.startPairing(device.model)
-        session.set(Phase.Pairing(offer.code, null))
-        val end = System.nanoTime() + offer.expiresInMs * 1_000_000
-        while (System.nanoTime() < end) {
-            session.pause(timing.pairingPollMs)
-            when (client.pollPairing(offer.secret)) {
-                PairingState.PENDING -> {}
-                PairingState.EXPIRED -> return
-                PairingState.PAIRED -> {
-                    synchronized(content) {
-                        session.check()
-                        state.connection = connection.copy(token = offer.secret)
-                    }
-                    return
-                }
+        // Save before showing a code. If the approval response is lost, the
+        // server can still confirm this exact credential after an app restart.
+        val offer = connection.pairing ?: client.startPairing(device.model).also {
+            synchronized(content) {
+                session.check()
+                state.connection = connection.copy(pairing = it)
             }
+        }
+        // Only the CMS knows whether a code expired while we were offline.
+        if (connection.pairing == null) {
+            session.set(Phase.Pairing(offer.code, null))
+            session.pause(timing.pairingPollMs)
+        }
+        while (true) {
+            session.check()
+            val status = client.pollPairing(offer.secret)
+            if (status == PairingState.PENDING) {
+                session.set(Phase.Pairing(offer.code, null))
+                session.pause(timing.pairingPollMs)
+                continue
+            }
+            synchronized(content) {
+                session.check()
+                val token = offer.secret.takeIf { status == PairingState.PAIRED }
+                state.connection = connection.copy(token = token, pairing = null)
+            }
+            if (status == PairingState.EXPIRED) session.set(Phase.Pairing(null, null))
+            return
         }
     }
 
@@ -319,7 +326,15 @@ class Agent(
         state.active = null
         state.pending = null
         state.position = null
-        media.retain(inUse)
+        // Open file descriptors stay valid until playback stops. Do not
+        // leave those files available to a later pairing.
+        media.retain(emptyList())
+        updates?.store?.retain(emptyList())
+        lock.withLock {
+            playback = PlaybackState()
+            events.clear()
+            saveEvents()
+        }
     }
 
     /** One round: ask for changes, download what is missing, switch over. */
@@ -334,8 +349,15 @@ class Agent(
             pending = fresh.takeIf { it.revision != active?.revision }
             state.pending = pending
         }
+        session.check()
         val target = pending ?: active ?: return
         clean()
+        if (target === pending) {
+            for (file in target.media.values) {
+                session.check()
+                media.checkCached(file)
+            }
+        }
         fetch(session, client, token, target)
         if (target === pending && media.missing(target).isEmpty()) {
             synchronized(content) {
@@ -376,7 +398,7 @@ class Agent(
             event("app_update", "The app update was not installed: $reason")
         }
         try {
-            if (!updates.store.has(file)) updates.store.download(file) { offset, consume ->
+            if (!updates.store.checkCached(file)) updates.store.download(file) { offset, consume ->
                 client.downloadApp(token, offset) { start, input -> consume(start, input.guarded(session)) }
             }
             session.check()
@@ -414,14 +436,18 @@ class Agent(
 
     private fun fetch(session: Session, client: CmsClient, token: String, target: Manifest) {
         val missing = media.missing(target)
+        var remaining = missing.sumOf(media::remainingBytes)
         val started = System.nanoTime()
         var failure: IOException? = null
         for (file in missing) {
-            session.set(SyncState(media.remainingBytes(target), sync.error))
+            session.set(SyncState(remaining, sync.error))
+            val needed = media.remainingBytes(file)
             try {
                 media.download(file) { offset, consume ->
                     client.download(token, file.id, offset) { start, input -> consume(start, input.guarded(session)) }
                 }
+                remaining -= needed
+                session.check()
                 if (target === active) listener.onContent()
             } catch (e: IOException) {
                 // Problems with one file should not hold up the others.

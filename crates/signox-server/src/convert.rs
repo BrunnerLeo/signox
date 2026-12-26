@@ -9,7 +9,16 @@ use std::{
     time::Duration,
 };
 
-use tokio::{process::Command, sync::Semaphore};
+use crate::{
+    app::App,
+    error::{ApiError, ApiResult},
+};
+use axum::http::StatusCode;
+use tokio::{
+    io::{AsyncRead, AsyncReadExt},
+    process::Command,
+    sync::Semaphore,
+};
 
 /// Conversions need much CPU and memory, so they run one after the other.
 static ONE_AT_A_TIME: Semaphore = Semaphore::const_new(1);
@@ -74,7 +83,7 @@ fn sniff(head: &[u8]) -> Option<&'static str> {
 const SCALE: &str = "scale=w='min(iw,if(gt(iw,ih),1920,1080))':h='min(ih,if(gt(iw,ih),1080,1920))'\
 :force_original_aspect_ratio=decrease:force_divisible_by=2";
 
-fn arguments(format: &str, input: &Path, output: &Path) -> Vec<OsString> {
+fn arguments(format: &str, input: &Path, output: &Path, limit: u64) -> Vec<OsString> {
     let mut all: Vec<OsString> = Vec::new();
     let mut add = |args: &[&str]| all.extend(args.iter().map(OsString::from));
     add(&["-nostdin", "-hide_banner", "-loglevel", "error", "-y"]);
@@ -82,57 +91,137 @@ fn arguments(format: &str, input: &Path, output: &Path) -> Vec<OsString> {
     all.push(input.into());
     let mut add = |args: &[&str]| all.extend(args.iter().map(OsString::from));
     add(&["-map", "0:v:0", "-map", "0:a:0?", "-sn", "-dn"]);
-    add(&["-c:v", "libx264", "-preset", "veryfast", "-crf", "21"]);
+    add(&[
+        "-c:v", "libx264", "-threads", "2", "-preset", "veryfast", "-crf", "21",
+    ]);
     add(&["-pix_fmt", "yuv420p", "-profile:v", "high", "-level", "4.1"]);
     add(&["-vf", &format!("{SCALE},fps=fps=30")]);
     add(&["-c:a", "aac", "-b:a", "160k", "-ac", "2"]);
+    // ffmpeg may finish successfully when it hits -fs. Set the stop
+    // point beyond the accepted limit and always check the output itself.
+    add(&["-fs", &limit.saturating_add(1).to_string()]);
     add(&["-movflags", "+faststart", "-f", "mp4"]);
     all.push(output.into());
     all
 }
 
-/// Writes `input`, a file in the container `format` (see [`container`]), as
-/// H.264 with AAC sound to `output`, at most 1920×1080 or 1080×1920.
-/// The error is a sentence for the administrator.
+/// Keep draining the pipe even for an extremely noisy decoder. Only the
+/// last diagnostic is needed and the entire stream can be much larger than
+/// the container's memory allowance.
+async fn stderr_tail(mut reader: impl AsyncRead + Unpin) -> std::io::Result<Vec<u8>> {
+    const KEEP: usize = 4096;
+    let mut buffer = [0; KEEP];
+    let mut tail = Vec::with_capacity(2 * KEEP);
+    loop {
+        let n = reader.read(&mut buffer).await?;
+        if n == 0 {
+            return Ok(tail);
+        }
+        tail.extend_from_slice(&buffer[..n]);
+        if tail.len() > KEEP {
+            tail.drain(..tail.len() - KEEP);
+        }
+    }
+}
+
+/// Convert to H.264 with AAC, at most 1920×1080 or 1080×1920.
 pub async fn to_mp4(
+    app: &App,
     ffmpeg: &Path,
     format: &str,
     input: &Path,
     output: &Path,
-) -> Result<(), String> {
-    let _turn = ONE_AT_A_TIME.acquire().await.map_err(|e| e.to_string())?;
-    let mut command = Command::new(ffmpeg);
-    command
-        .args(arguments(format, input, output))
+) -> ApiResult<()> {
+    let _turn = ONE_AT_A_TIME.acquire().await.map_err(ApiError::internal)?;
+    // Other uploads can use space while this one is in the queue.
+    let reserve = app.config.min_free_bytes;
+    let limit = app
+        .free_bytes()?
+        .0
+        .saturating_sub(reserve)
+        .min(app.config.max_upload_bytes);
+    let full = || {
+        ApiError::new(
+            StatusCode::INSUFFICIENT_STORAGE,
+            "storage_full",
+            "The server does not have enough free storage to convert this file.",
+        )
+    };
+    if limit == 0 {
+        return Err(full());
+    }
+    let unsupported = |reason: String| {
+        ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "unsupported_media",
+            format!("Converting it did not work either: {reason}"),
+        )
+    };
+    let mut child = Command::new(ffmpeg)
+        .args(arguments(format, input, output, limit))
+        .env_clear()
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
-        // Ends ffmpeg when the upload is cancelled or the time is over.
-        .kill_on_drop(true);
-    let child = command
+        .kill_on_drop(true)
         .spawn()
-        .map_err(|e| format!("ffmpeg could not be started: {e}"))?;
-    let result = tokio::time::timeout(TIME_LIMIT, child.wait_with_output())
-        .await
-        .map_err(|_| "it took longer than an hour".to_owned())?
-        .map_err(|e| format!("ffmpeg failed: {e}"))?;
-    if result.status.success() {
+        .map_err(|e| unsupported(format!("ffmpeg could not be started: {e}")))?;
+    let stderr = child.stderr.take().expect("piped stderr");
+    let run = async { tokio::try_join!(child.wait(), stderr_tail(stderr)) };
+    let work = tokio::time::timeout(TIME_LIMIT, run);
+    tokio::pin!(work);
+    let (status, errors) = loop {
+        tokio::select! {
+            result = &mut work => break result
+                .map_err(|_| unsupported("it took longer than an hour".into()))?
+                .map_err(|e| unsupported(format!("ffmpeg failed: {e}")))?,
+            _ = tokio::time::sleep(Duration::from_secs(1)) => {
+                if app.free_bytes()?.0 < reserve { return Err(full()); }
+            }
+        }
+    };
+    if app.free_bytes()?.0 < reserve {
+        return Err(full());
+    }
+    if status.success() {
+        let size = tokio::fs::metadata(output).await?.len();
+        if size > app.config.max_upload_bytes {
+            return Err(ApiError::new(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "too_large",
+                "The converted video exceeds the upload limit. Choose a smaller file.",
+            ));
+        }
+        if size > limit {
+            return Err(full());
+        }
         return Ok(());
     }
-    let errors = String::from_utf8_lossy(&result.stderr);
+    let errors = String::from_utf8_lossy(&errors);
     let reason = errors.lines().rev().find(|line| !line.trim().is_empty());
-    Err(match reason {
-        // Its messages name the temporary file, which says nothing to a person.
+    Err(unsupported(match reason {
         Some(line) => {
-            crate::device_api::shorten(&line.replace(&*input.to_string_lossy(), "the file"), 200)
+            let line = line
+                .replace(&*input.to_string_lossy(), "the file")
+                .replace(&*output.to_string_lossy(), "the converted video");
+            crate::device_api::shorten(&line, 200)
         }
-        None => format!("ffmpeg ended with {}", result.status),
-    })
+        None => format!("ffmpeg ended with {status}"),
+    }))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_long_diagnostic_only_retains_the_end() {
+        let mut bytes = vec![b'x'; 2_000_000];
+        bytes.extend_from_slice(b"last line");
+        let tail = stderr_tail(bytes.as_slice()).await.unwrap();
+        assert_eq!(tail.len(), 4096);
+        assert!(tail.ends_with(b"last line"));
+    }
 
     #[test]
     fn only_known_video_containers_are_converted() {
@@ -158,11 +247,15 @@ mod tests {
 
     #[test]
     fn ffmpeg_reads_the_file_as_its_container_and_never_enlarges() {
-        let all = arguments("avi", Path::new("in"), Path::new("out"));
+        let all = arguments("avi", Path::new("in"), Path::new("out"), 10000);
         let all: Vec<_> = all.iter().map(|a| a.to_str().unwrap()).collect();
         let input = all.iter().position(|a| *a == "-i").unwrap();
         assert_eq!(all[input - 2..=input + 1], ["-f", "avi", "-i", "in"]);
         assert_eq!(all[input - 4..input - 2], ["-protocol_whitelist", "file"]);
+        assert_eq!(
+            all[all.iter().position(|a| *a == "-fs").unwrap() + 1],
+            "10001"
+        );
         assert_eq!(all.last(), Some(&"out"));
         let filter = all[all.iter().position(|a| *a == "-vf").unwrap() + 1];
         assert!(

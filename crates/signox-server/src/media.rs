@@ -173,7 +173,7 @@ pub(crate) async fn receive(
 /// has been completely received, checked and flushed to disk.
 pub async fn upload(
     State(app): State<Ctx>,
-    _: Admin,
+    admin: Admin,
     Query(query): Query<UploadQuery>,
     headers: HeaderMap,
     body: Body,
@@ -205,22 +205,14 @@ pub async fn upload(
             .await
             .map_err(ApiError::internal)??;
         if let Some(format) = format {
-            // The result is at most as large as the original in nearly all cases.
-            if app.free_bytes()?.0 < size.saturating_add(app.config.min_free_bytes) {
-                return Err(ApiError::new(
-                    StatusCode::INSUFFICIENT_STORAGE,
-                    "storage_full",
-                    "The server does not have enough free storage to convert this file.",
-                ));
-            }
             let result = TempFile(app.config.data_dir.join("tmp").join(secret()));
-            convert::to_mp4(ffmpeg, format, &temp.0, &result.0)
+            convert::to_mp4(&app, ffmpeg, format, &temp.0, &result.0)
                 .await
-                .map_err(|reason| {
-                    unsupported(format!(
-                        "{} Converting it did not work either: {reason}",
-                        problem.message
-                    ))
+                .map_err(|mut error| {
+                    if error.code == "unsupported_media" {
+                        error.message = format!("{} {}", problem.message, error.message);
+                    }
+                    error
                 })?;
             let path = result.0.clone();
             let checked = tokio::task::spawn_blocking(move || {
@@ -241,7 +233,9 @@ pub async fn upload(
     let target = app.media_path(&sha256);
     let media = app
         .db
-        .call(move |conn| store(conn, &temp, &target, &name, size, &sha256, &info))
+        .change(admin, "Uploaded media", None, move |conn| {
+            store(conn, &temp, &target, &name, size, &sha256, &info)
+        })
         .await?;
     Ok((StatusCode::CREATED, Json(Uploaded { media, converted })))
 }
@@ -317,27 +311,30 @@ pub struct RenameInput {
 
 pub async fn rename(
     State(app): State<Ctx>,
-    _: Admin,
+    admin: Admin,
     Id(id): Id,
     Input(input): Input<RenameInput>,
 ) -> ApiResult<Json<Media>> {
     let name = clean_label(&input.name, NAME_LEN)
         .ok_or_else(|| ApiError::invalid("name", "Enter a file name of up to 200 characters."))?;
-    app.db
-        .call(move |c| {
+    let updated = app
+        .db
+        .change(admin, "Renamed media", Some(id), move |c| {
             c.execute(
                 "UPDATE media SET name = ?2 WHERE id = ?1",
                 params![id, name],
             )?;
             Ok(Json(find(c, id)?))
         })
-        .await
+        .await?;
+    app.changed();
+    Ok(updated)
 }
 
-pub async fn remove(State(app): State<Ctx>, _: Admin, Id(id): Id) -> ApiResult<StatusCode> {
+pub async fn remove(State(app): State<Ctx>, admin: Admin, Id(id): Id) -> ApiResult<StatusCode> {
     let state = app.clone();
     app.db
-        .call(move |conn| {
+        .change(admin, "Removed media", Some(id), move |conn| {
             let media = find(conn, id)?;
             if !media.used_in.is_empty() {
                 return Err(ApiError::conflict(
@@ -365,13 +362,22 @@ pub async fn remove(State(app): State<Ctx>, _: Admin, Id(id): Id) -> ApiResult<S
 
 /// Streams a media file with support for `Range` requests.
 pub async fn serve_file(app: &App, sha256: &str, mime: &str, request: Request) -> Response {
-    serve(app.media_path(sha256), mime, request).await
+    let mut response = serve(app.media_path(sha256), mime, request).await;
+    // Only the media routes have immutable content behind a stable id.
+    // The app offer can change at the same URL.
+    if response.status().is_success() {
+        response.headers_mut().insert(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("private, max-age=31536000, immutable"),
+        );
+    }
+    response
 }
 
 pub(crate) async fn serve(path: std::path::PathBuf, mime: &str, request: Request) -> Response {
     let mime = mime.parse().expect("stored types are valid");
     let service = ServeFile::new_with_mime(&path, &mime).with_buf_chunk_size(128 * 1024);
-    let mut response = match service.oneshot(request).await {
+    let response = match service.oneshot(request).await {
         Ok(response) => response.map(Body::new),
         Err(never) => match never {},
     };
@@ -384,11 +390,6 @@ pub(crate) async fn serve(path: std::path::PathBuf, mime: &str, request: Request
         )
         .into_response();
     }
-    // The content behind an id never changes.
-    response.headers_mut().insert(
-        header::CACHE_CONTROL,
-        HeaderValue::from_static("private, max-age=31536000, immutable"),
-    );
     response
 }
 
@@ -420,7 +421,7 @@ pub async fn thumbnail(State(app): State<Ctx>, _: Admin, Id(id): Id) -> ApiResul
 /// video decoder out of the server.
 pub async fn set_thumbnail(
     State(app): State<Ctx>,
-    _: Admin,
+    admin: Admin,
     Id(id): Id,
     data: Bytes,
 ) -> ApiResult<StatusCode> {
@@ -436,6 +437,7 @@ pub async fn set_thumbnail(
     let path = app.thumb_path(id);
     app.db
         .call(move |c| {
+            admin.check(c)?;
             find(c, id)?;
             std::fs::write(path, data)?;
             c.execute("UPDATE media SET has_thumb = 1 WHERE id = ?1", [id])?;

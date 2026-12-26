@@ -12,8 +12,8 @@ that, Signox needs no connection to the internet.
 ## CMS with Docker Compose
 
 ```sh
-cp .env.example .env          # optional, see below
-mkdir -p backups && sudo chown 10001 backups
+test -e .env || cp .env.example .env    # optional, see below
+test -d backups || sudo install -d -m 700 -o 10001 -g 10001 backups
 docker compose up -d --build
 docker compose ps             # "healthy" after a few seconds
 ```
@@ -25,28 +25,48 @@ dashboard, enter the code and choose a username and password:
 docker compose logs cms | grep "setup code"
 ```
 
-The database and media are in the volume `signox_data`, backups go to
-`./backups`. `docker compose down` keeps both; `down -v` deletes the volume.
+The database and media are in the volume `signox_data`. Backups go to
+`./backups`. If this directory already exists, check that UID 10001 can write
+to it. `docker compose down` keeps both. Adding `-v` deletes the volume.
+
+### First password from a file
+
+For unattended setup on Linux, put the initial password on one line in
+`secrets/admin-password` or use an existing password file. Keep the parent
+directory private. Docker Compose bind-mounts the file, so container user
+10001 must be able to read it. For example, on a host without user namespace
+remapping use owner 10001 and mode 0400. Before the first start, add these
+lines to `.env` and leave `SIGNOX_ADMIN_PASSWORD` unset.
+
+```dotenv
+COMPOSE_FILE=compose.yaml:compose.secret.yaml
+SIGNOX_ADMIN_PASSWORD_FILE=./secrets/admin-password
+```
+
+For built-in HTTPS add `:compose.tls.yaml` to `COMPOSE_FILE`. Use the same
+file list for subsequent Compose commands. After creating the administrator,
+remove the secret override and its setting and recreate the container with
+`docker compose up -d`. The stored password hash remains in the database.
 
 ### Configuration
 
-Compose reads these from `.env`. The server itself reads the variables without
-Docker as well.
+The Compose files pass the documented host settings to the server. With a
+native installation, set the server variables directly in its environment.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `SIGNOX_BIND`, `SIGNOX_PORT` | `0.0.0.0`, `8080` | Address and port on the host (Compose only) |
 | `SIGNOX_ADMIN_USERNAME` | `admin` | Name for the first administrator |
 | `SIGNOX_ADMIN_PASSWORD` | – | Creates the administrator on the first start; ignored later |
-| `SIGNOX_ADMIN_PASSWORD_FILE` | – | The same from a file, e.g. a Docker secret |
+| `SIGNOX_ADMIN_PASSWORD_FILE` | – | First password file, requires `compose.secret.yaml` with Compose |
 | `SIGNOX_SECURE_COOKIES` | on with TLS | Must be `true` when browsers use HTTPS |
 | `SIGNOX_TRUST_PROXY` | `false` | Take client addresses from `X-Forwarded-For` |
 | `SIGNOX_MAX_UPLOAD_MB` | `4096` | Largest file |
 | `SIGNOX_MIN_FREE_MB` | `512` | Uploads stop when less disk space would remain |
 | `SIGNOX_TLS_CERT`, `SIGNOX_TLS_KEY` | – | PEM files; both turn HTTPS on |
-| `SIGNOX_LISTEN` | `0.0.0.0:8080` | Address inside the container |
-| `SIGNOX_DATA_DIR`, `SIGNOX_WEB_DIR` | `data`, `web/dist` | Directories |
-| `SIGNOX_HEALTH_PORT` | `8081` | Loopback port for the health check with HTTPS |
+| `SIGNOX_LISTEN` | `0.0.0.0:8080` | Native listen address. Compose publishes the internal port 8080. |
+| `SIGNOX_DATA_DIR`, `SIGNOX_WEB_DIR` | `data`, `web/dist` | Native directories. The images use `/data` and `/web`. |
+| `SIGNOX_HEALTH_PORT` | `8081` | Server loopback port for the HTTPS health check |
 | `SIGNOX_FFMPEG` | found in `PATH` | Path of ffmpeg for [converting videos](#video-conversion); `off` turns it off |
 | `SIGNOX_LOG` | `info` | `error`, `warn`, `info` or `debug` |
 
@@ -57,7 +77,8 @@ server, other videos are converted to H.264 (at most 1920×1080, or 1080×1920 f
 upright videos, never enlarged, 30 frames per second) while they are uploaded,
 instead of being refused. This applies to AVI, MOV, MKV, WMV, FLV, Ogg and
 MPEG files; a file that is damaged or cut off is refused as before. One conversion runs
-at a time, limited to an hour.
+at a time, limited to an hour. Both the original and the converted file must
+fit the upload limit. Allow disk space for both files plus the storage reserve.
 
 The default image has no ffmpeg. Build the variant with it and give it more
 memory, e.g. `SIGNOX_MEMORY=1g` in `.env`:
@@ -125,8 +146,17 @@ the APK for the players, each file verified by its SHA-256. The CMS keeps runnin
 scripts/backup.sh             # writes backups/signox-<time>, keeps the last 14
 ```
 
-The script must run as root to delete old backups, because they belong to user
-10001.
+Rotation runs as user 10001 in the container. Run the script from an account
+with access to Docker. Pass a positive retention count as its first argument.
+It only prunes older timestamped snapshots after the new backup succeeds.
+
+To check a snapshot without stopping the server or restoring data, substitute
+your backup name below. The command checks SQLite integrity, schema version,
+references and SHA-256 for media and the APK.
+
+```sh
+docker compose exec -T cms /signox-server verify-backup /backups/signox-20260101-030000
+```
 
 Backups contain password hashes, hashes of device credentials and all media.
 Store them accordingly, and copy them to another machine.
@@ -155,10 +185,26 @@ docker compose up -d --build
 The database is migrated at the start. Going back to an older version needs the
 backup.
 
+## Administrators
+
+Use **Settings → Administrators** to give trusted operators individual
+sign-ins. Each has full access, including the ability to add and remove other
+administrators. Enter your own password to confirm account changes. Removing
+someone ends their browser sessions and keeps their content and displays.
+You cannot remove your own account.
+
+**Recent activity** shows sign-ins, sign-outs and dashboard changes.
+**Sessions → Sign out other sessions** ends your other browser sessions without
+affecting other administrators or paired players.
+
 ## Forgotten password
 
+Run this in Bash to keep the new password out of the command history.
+
 ```sh
-docker compose exec -T cms /signox-server set-password admin <<< 'the new password'
+read -rs -p "New password: " password && printf '\n'
+printf '%s\n' "$password" | docker compose exec -T cms /signox-server set-password admin
+unset password
 ```
 
 ## Without Docker
@@ -173,7 +219,16 @@ SIGNOX_DATA_DIR=/var/lib/signox target/release/signox-server
 
 ### Get the APK
 
-Build it (JDK 17 or newer and the Android SDK with platform 36 are required):
+Download the [signed Android APK](https://github.com/BrunnerLeo/signox/releases/download/v0.2.0/signox-player-0.2.0-release.apk)
+from [Signox 0.2.0](https://github.com/BrunnerLeo/signox/releases/tag/v0.2.0).
+It runs on Android 8 or later. To check the download, save the APK,
+`RELEASE_NOTES.md` and `SHA256SUMS` in the same folder and run
+`shasum -a 256 -c SHA256SUMS` or `sha256sum -c SHA256SUMS`.
+The [release notes](release-0.2.0.md) give the signing certificate fingerprint.
+
+### Build your own APK
+
+Use JDK 17 or newer and the Android SDK with platform 36.
 
 ```sh
 cd android
@@ -192,15 +247,18 @@ keyPassword=...
 
 Create the keystore once with
 `keytool -genkeypair -keystore keystore/release.keystore -alias signox -keyalg RSA -keysize 3072 -validity 10000`
-and keep it safe: Android accepts updates only with the same key.
+and keep it safe. A build signed with your own key cannot update a player
+installed from the public release. Keep a secure backup of your key and
+passwords if you distribute your own builds.
 
 ### Install and pair
 
 ```sh
-adb install app-release.apk
+adb install -r signox-player-0.2.0-release.apk
 ```
 
-or open the APK on the device and allow the installation from that source.
+Alternatively, open the APK on the device and allow the installation from
+that source. For local builds, substitute the name of your signed APK.
 
 1. Open Signox and enter the address of the server, e.g. `192.168.1.10`.
    Without a scheme and port, `http://` and `8080` are used.
@@ -211,9 +269,18 @@ The menu opens with **Back** on a remote control or with a long press.
 
 ### Update the app from the dashboard
 
-**Settings → App on the displays** takes a newer APK. Every paired display
-downloads it, checks it and installs it, and the page shows how many displays
-run it. Conditions:
+1. In **Settings → App on the displays** choose an APK and select one test
+   display. Only that display can download the offer.
+2. Check **Display versions** and verify playback on the test screen.
+   The page checks progress every ten seconds while the tab is visible.
+3. Once the test display reports the exact APK, choose **Offer to all** and
+   confirm. The CMS reuses the same file. Newly paired displays also get it.
+   You can also choose all displays directly on upload.
+4. **Stop offering** stops new downloads. It cannot undo completed installs
+   or cancel an update already handed to Android. Uploading a different APK
+   replaces the previous offer.
+
+Check these conditions on each display.
 
 - The APK is signed with the same key as the installed app, has the same
   package name and no older version. A debug build cannot replace a release
@@ -229,9 +296,6 @@ run it. Conditions:
   unconfirmed build tried again, remove it in the dashboard and upload it
   again. New content is fetched before the app, so an update that fails does
   not hold it up.
-
-Try a new build on one display before you upload it for all: remove the other
-displays' network or pair a test display with a second CMS.
 
 ### PIN for the menu
 

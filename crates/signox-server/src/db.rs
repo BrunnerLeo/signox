@@ -30,6 +30,16 @@ const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (schedule_id, group_id)
     ) STRICT, WITHOUT ROWID;
     CREATE INDEX schedule_groups_group ON schedule_groups (group_id);",
+    "CREATE TABLE activity (
+        id INTEGER PRIMARY KEY,
+        at INTEGER NOT NULL,
+        actor TEXT NOT NULL,
+        action TEXT NOT NULL,
+        subject_id INTEGER
+    ) STRICT;
+    CREATE TRIGGER limit_activity AFTER INSERT ON activity BEGIN
+        DELETE FROM activity WHERE id <= NEW.id - 500;
+    END;",
 ];
 
 /// One SQLite connection. Statements are short, so a mutex on the blocking
@@ -38,6 +48,8 @@ const MIGRATIONS: &[&str] = &[
 pub struct Db(Arc<Mutex<Connection>>);
 
 impl Db {
+    pub(crate) const VERSION: i64 = MIGRATIONS.len() as i64;
+
     pub fn open(path: &Path) -> Result<Self, String> {
         let mut conn = Connection::open(path).map_err(|e| e.to_string())?;
         prepare(&mut conn).map_err(|e| format!("cannot open {}: {e}", path.display()))?;
@@ -86,4 +98,50 @@ fn prepare(conn: &mut Connection) -> Result<(), Box<dyn std::error::Error>> {
 pub fn is_unique_violation(e: &rusqlite::Error) -> bool {
     e.sqlite_error()
         .is_some_and(|e| e.extended_code.get() == rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::activity;
+
+    #[test]
+    fn upgrading_preserves_previous_data_and_bounds_the_activity_history() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        for sql in &MIGRATIONS[..3] {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.pragma_update(None, "user_version", 3).unwrap();
+        conn.execute(
+            "INSERT INTO devices(name,created_at) VALUES ('Lobby',1)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO device_groups(name,created_at) VALUES ('Floor',1)",
+            [],
+        )
+        .unwrap();
+        conn.execute("INSERT INTO device_group_members VALUES (1,1)", [])
+            .unwrap();
+        prepare(&mut conn).unwrap();
+        for i in 1..=502 {
+            activity::record(&conn, "admin", "Updated display", Some(i));
+        }
+        prepare(&mut conn).unwrap();
+        let stats: (i64, i64, i64) = conn
+            .query_row(
+                "SELECT count(*), min(subject_id), max(subject_id) FROM activity",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(stats, (500, 3, 502));
+        assert!(
+            conn.prepare("SELECT * FROM device_group_members WHERE group_id=1 AND device_id=1")
+                .unwrap()
+                .exists([])
+                .unwrap()
+        );
+    }
 }

@@ -18,7 +18,7 @@ use tokio::sync::{Semaphore, watch};
 use tower_http::{services::ServeDir, set_header::SetResponseHeaderLayer};
 
 use crate::{
-    auth,
+    activity, admins, auth,
     config::Config,
     db::Db,
     device_api, devices,
@@ -36,7 +36,7 @@ pub struct App {
     pub config: Config,
     pub db: Db,
     pub(crate) limits: RateLimiter,
-    pub(crate) hash_slots: Semaphore,
+    pub(crate) hash_slots: Arc<Semaphore>,
     pub(crate) setup_code_hash: String,
     /// Incremented after every change that could affect a player.
     changes: watch::Sender<u64>,
@@ -82,7 +82,7 @@ impl App {
         let setup_code = format!("{}{}", pairing_code(), pairing_code());
         let app = Arc::new(Self {
             limits: RateLimiter::default(),
-            hash_slots: Semaphore::new(2),
+            hash_slots: Arc::new(Semaphore::new(2)),
             setup_code_hash: sha256_hex(setup_code.as_bytes()),
             changes: watch::Sender::new(0),
             stopping: watch::Sender::new(false),
@@ -181,6 +181,10 @@ pub fn router(app: Ctx) -> Router {
             get(auth::session).post(auth::login).delete(auth::logout),
         )
         .route("/api/account/password", put(auth::change_password))
+        .route("/api/account/other-sessions", delete(auth::logout_others))
+        .route("/api/admins", get(admins::list).post(admins::create))
+        .route("/api/admins/{id}", delete(admins::remove))
+        .route("/api/activity", get(activity::list))
         .route("/api/overview", get(settings::overview))
         .route("/api/settings", get(settings::show).put(settings::update))
         .route("/api/settings/alert-test", post(settings::test_alert))
@@ -188,6 +192,7 @@ pub fn router(app: Ctx) -> Router {
             "/api/player-app",
             get(player_app::show).delete(player_app::remove),
         )
+        .route("/api/player-app/promote", post(player_app::promote))
         .route("/api/media", get(media::list))
         .route(
             "/api/media/{id}",

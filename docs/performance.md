@@ -1,91 +1,86 @@
-# Performance
+# Signox 0.2.0 performance
 
-Measured on 25 December 2026 with `python3 scripts/measure.py` and the release
-binary, natively on macOS 27 (Apple M2, 8 cores, 24 GB). Repeat it with:
-
-```sh
-cd web && npm ci && npm run build && cd ..
-cargo build --release
-python3 scripts/measure.py
-```
+Measured on 26 December 2026 on an Apple M2 with 8 CPU cores and 24 GiB of
+memory, running macOS 27.3.1. These measurements cover the native release
+binary and the signed Android release APK, version code 3.
 
 ## CMS
 
-Two runs in a row. The system was not idle: file synchronisation and indexing
-of macOS used a third to a half of the processor. Memory and processor time
-belong to the CMS process alone, but throughput and delays can be better on a
-quiet system.
+Run these commands from the repository root. The script starts a private
+server with its own temporary database and a random administrator password.
+Allow at least 3 GiB of free space for the default sample.
+
+```sh
+(cd web && npm ci && npm run build)
+cargo build --locked --release
+python3 scripts/measure.py
+```
 
 | Measurement | Run 1 | Run 2 |
-| --- | --- | --- |
-| First start until healthy, creating the administrator | 0.03 s | 0.03 s |
-| Memory after the first start | 25.2 MB | 25.2 MB |
-| Upload of 1 GB: throughput | 1112 MB/s | 1111 MB/s |
-| Upload of 1 GB: processor time, peak memory | 1.32 s, 26.8 MB | 1.29 s, 26.3 MB |
-| Download of 1 GB: throughput | 2577 MB/s | 2678 MB/s |
-| Download of 1 GB: processor time, peak memory | 0.45 s, 27.1 MB | 0.43 s, 26.7 MB |
-| 5 parallel downloads of 1 GB: throughput | 7113 MB/s | 8701 MB/s |
-| 5 parallel downloads of 1 GB: processor time, peak memory | 2.12 s, 28.4 MB | 1.46 s, 28.5 MB |
-| 50 waiting displays for 15 s: processor time, memory | 0.00 s, 30.0 MB | 0.01 s, 30.0 MB |
-| A change reaches all 50 displays after | 17 ms | 12 ms |
-| Display list, one request after the other | 4535/s | 4581/s |
+| --- | ---: | ---: |
+| First start through health check, including administrator creation | 0.03 s | 0.03 s |
+| Resident memory after startup | 25.8 MiB | 25.8 MiB |
+| 1 GiB upload | 1,014 MiB/s | 866 MiB/s |
+| Upload CPU time / peak sampled RSS | 1.30 s / 27.0 MiB | 1.18 s / 27.0 MiB |
+| 1 GiB download | 3,409 MiB/s | 3,050 MiB/s |
+| Download CPU time / peak sampled RSS | 0.32 s / 26.2 MiB | 0.34 s / 27.5 MiB |
+| Five concurrent 1 GiB downloads in aggregate | 4,249 MiB/s | 4,937 MiB/s |
+| Five downloads, CPU time / peak sampled RSS | 2.21 s / 28.1 MiB | 1.92 s / 29.6 MiB |
+| 50 long polls over 15 s, CPU time / RSS at start | 0.00 s / 30.2 MiB | 0.01 s / 31.6 MiB |
+| Time for all 50 connections to receive a change | 9 ms | 7 ms |
+| Sequential requests for the display list | 2,861/s | 2,709/s |
+| Mean CPU time per display list request | 256 µs | 268 µs |
+| Resident memory at the end | 30.8 MiB | 32.7 MiB |
 
-- Memory is the resident size reported by `ps`, sampled every 50 ms.
-- Most of the 25 MB comes from Argon2, which needs 19 MiB to hash a password.
-  After a restart, without a login, the process used **6.1 MB** (one sample).
-- Memory hardly depends on the file size, because uploads and downloads are
-  streamed.
-- All transfers used the loopback interface and files that were likely in the
-  file cache. They show the cost of the software, not the speed of a network or
-  disk.
+- The test pads a valid MP4 with a 1 GiB free box. All HTTP transfers run on
+  loopback with a warm filesystem cache and conversion disabled. Disk, LAN,
+  HTTPS and encoder performance can differ substantially.
+- The script samples the server process with `ps` about every 50 ms during
+  transfers. CPU time is rounded to hundredths of a second. A zero reading
+  can include work below that resolution. RSS excludes the client process.
+- Fifty separate HTTP connections reuse five paired device credentials.
+  The last measurement requests the five-display list 5,000 times on one
+  connection. The script now checks every worker result and aborts on a
+  missing response or an incomplete transfer.
+- Uploads and downloads are streamed. Long polling keeps idle traffic low.
+  The optional FFmpeg variant serialises conversions and requires additional
+  CPU, memory and temporary storage outside the server process.
 
-## Player
+## Android player
 
-Measured on 26 December 2026 with `scripts/device-test.py` in the Android
-emulator (Android TV 14, 1080p, 2 GB, 4 cores) on the same Mac. The release APK
-played 1080p videos and an image in a loop.
+The Android TV 14 ARM64 emulator used a 1920 × 1080 display, 2 GiB of memory
+and four virtual CPUs. After a CMS upgrade from build 2 to build 3 the app
+looped two 1080p H.264 test videos and an image for one minute. The same
+process stayed alive for the entire sample.
 
-| Measurement | 5 minutes, 3 videos | 1 minute, 2 videos |
-| --- | --- | --- |
-| Highest memory (PSS) | 27 MB | 28 MB |
-| Highest memory including shared pages (RSS) | 148 MB | 147 MB |
-| Processor time of the app | 6.6 % of one core | 6.1 % of one core |
+| Measurement | Result |
+| --- | ---: |
+| Proportional set size (PSS), sampled every 15 seconds | 37, 36, 37, 37 MiB |
+| Peak sampled resident memory (RSS) | 157 MiB |
+| App CPU time as a fraction of one emulated core | 4.6% |
 
-Memory stayed between 26 and 27 MB in all 20 samples of the longer run.
+The script reads `dumpsys meminfo` and the application's CPU ticks from
+`/proc`. Decoder work outside the process is excluded. Synthetic patterns
+exercise a narrower range of bitrates than a real content library. The
+emulator cannot establish hardware decoding, thermals or performance on a TV.
 
-**These are not values for a real display.** The emulator decodes video on the
-Mac, the decoder runs outside the measured process, and the test videos are
-simple pictures with a very low bit rate. Expect more memory for buffers with
-normal videos.
+To repeat on a dedicated test device, substitute your serial and videos.
+**This removes the installed player and its data and reboots the device.**
 
-## Sizes
+```sh
+python3 scripts/device-test.py SERIAL --offline-schedule --video a.mp4 --video b.mp4 --minutes 1
+```
 
-| File | Bytes |
-| --- | --- |
-| Server binary (macOS arm64, release) | 6,821,968 |
-| Dashboard JavaScript, gzip | about 18,400 |
-| Dashboard CSS, gzip | about 4,800 |
-| Player APK, release | 615,415 |
-| Player APK, debug | 3,955,089 |
+## Artifact sizes
 
-## Not measured
+| Artifact | Size |
+| --- | ---: |
+| Native CMS, macOS arm64, release | 7,767,712 bytes |
+| Dashboard JavaScript, Vite gzip estimate | 24.47 kB |
+| Dashboard CSS, Vite gzip estimate | 6.56 kB |
+| Signed player APK | 616,215 bytes |
+| Debug player APK | 3,898,769 bytes |
 
-- **The player on a real device**: memory, processor use, dropped frames and
-  hardware decoding. The following removes an installed Signox player from the
-  device, restarts the device and measures with your own videos:
-
-  ```sh
-  python3 scripts/device-test.py <serial> --video a.mp4 --video b.mp4 --minutes 5
-  ```
-
-- **The container** on Linux, including the image size. Use `docker stats` and
-  `docker image ls signox/cms`.
-- More than 50 displays, and operation over days.
-
-## What keeps the use low
-
-- Displays wait in one open request instead of asking every few seconds.
-- The CMS never transcodes. The browser makes thumbnails during the upload.
-- The player buffers at most 24 MB of media, uses the hardware decoder that
-  Android offers, and shows unrotated video on a `SurfaceView`, which the
-  display hardware can combine without the GPU.
+Linux container resource use, fleets beyond 50 concurrent connections,
+extended operation, dropped frames and physical player resource use remain
+unmeasured.
