@@ -94,7 +94,7 @@ fn set_password(user: &str) -> Result<(), String> {
     let dir = config()?.data_dir;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let _guard = backup::online_access(&dir)?;
-    let db = Db::open(&dir.join("signox.db"))?;
+    let db = Db::open_current(&dir.join("signox.db"))?;
     let user = user.to_owned();
     runtime()?
         .block_on(db.call(move |c| auth::set_password(c, &user, &password)))

@@ -76,6 +76,23 @@ impl Db {
         Ok(Self(Arc::new(Mutex::new(conn))))
     }
 
+    /// Administrative commands can run while an older server still owns
+    /// the directory. Only the server performs migrations under its lock.
+    pub fn open_current(path: &Path) -> Result<Self, String> {
+        let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)
+            .map_err(|e| format!("cannot open existing {}: {e}", path.display()))?;
+        let version: i64 = conn
+            .pragma_query_value(None, "user_version", |r| r.get(0))
+            .map_err(|e| e.to_string())?;
+        if version != Self::VERSION {
+            return Err(format!(
+                "database schema version {version} does not match this command. Use the running server's version."
+            ));
+        }
+        configure(&conn).map_err(|e| e.to_string())?;
+        Ok(Self(Arc::new(Mutex::new(conn))))
+    }
+
     /// Runs `f` on the blocking pool with exclusive access to the database.
     pub async fn call<T: Send + 'static>(
         &self,
@@ -91,7 +108,7 @@ impl Db {
     }
 }
 
-fn prepare(conn: &mut Connection) -> Result<(), Box<dyn std::error::Error>> {
+fn configure(conn: &Connection) -> rusqlite::Result<()> {
     conn.busy_timeout(std::time::Duration::from_secs(10))?;
     conn.pragma_update(None, "journal_mode", "WAL")?;
     conn.pragma_update(None, "synchronous", "FULL")?;
@@ -100,7 +117,11 @@ fn prepare(conn: &mut Connection) -> Result<(), Box<dyn std::error::Error>> {
     // The container has no writable directory for temporary files.
     conn.pragma_update(None, "temp_store", "MEMORY")?;
     conn.set_prepared_statement_cache_capacity(64);
+    Ok(())
+}
 
+fn prepare(conn: &mut Connection) -> Result<(), Box<dyn std::error::Error>> {
+    configure(conn)?;
     let applied: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
     let applied = usize::try_from(applied)?;
     if applied > MIGRATIONS.len() {

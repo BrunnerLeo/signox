@@ -215,7 +215,9 @@ affecting other administrators or paired players.
 
 ## Forgotten password
 
-Run this in Bash to keep the new password out of the command history.
+Use the running container's version of the command. Password recovery requires
+an existing database with a matching schema. Only server startup can create or
+upgrade that schema. Run this in Bash to keep the password out of shell history.
 
 ```sh
 read -rs -p "New password: " password && printf '\n'

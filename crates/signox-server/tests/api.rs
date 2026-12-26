@@ -20,6 +20,50 @@ use tower::ServiceExt;
 
 const PASSWORD: &str = "correct horse battery";
 
+#[test]
+fn password_recovery_does_not_create_or_migrate_a_database() {
+    use std::{
+        io::Write,
+        process::{Command, Stdio},
+    };
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("signox.db");
+    let reset = || {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_signox-server"))
+            .args(["set-password", "operator"])
+            .env_clear()
+            .env("SIGNOX_DATA_DIR", dir.path())
+            .stdin(Stdio::piped())
+            .stderr(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        writeln!(child.stdin.take().unwrap(), "{PASSWORD}").unwrap();
+        child.wait_with_output().unwrap()
+    };
+    assert!(!reset().status.success());
+    assert!(!path.exists());
+    let old = rusqlite::Connection::open(&path).unwrap();
+    old.execute_batch(include_str!("../src/schema.sql"))
+        .unwrap();
+    old.pragma_update(None, "user_version", 1).unwrap();
+    let result = reset();
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("schema version"));
+    let version: i64 = old
+        .pragma_query_value(None, "user_version", |r| r.get(0))
+        .unwrap();
+    assert_eq!(version, 1);
+    drop(old);
+    let _db = signox_server::db::Db::open(&path).unwrap();
+    let result = reset();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+}
+
 struct Reply {
     status: StatusCode,
     headers: HeaderMap,
