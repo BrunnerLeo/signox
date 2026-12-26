@@ -16,6 +16,7 @@ args = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.Raw
 args.add_argument("serial", nargs="?")
 args.add_argument("--apk", default=f"{ROOT}/android/app/build/outputs/apk/release/app-release.apk")
 args.add_argument("--no-reboot", action="store_true")
+args.add_argument("--update-apk", help="a newer build with the same signature; the display must install it from the CMS")
 args.add_argument("--shots", help="folder for screenshots")
 args.add_argument("--video", action="append", help="also measure with this file; can be repeated")
 args.add_argument("--minutes", type=float, default=1, help="duration of the measurement")
@@ -181,6 +182,41 @@ def measure(minutes):
     check("the same process played all the time", sh(f"pidof {APP}") == pid)
 
 
+def update(cms):
+    """The CMS offers a newer build and the display installs it by itself."""
+    version = lambda: re.search(r"versionCode=(\d+)", sh(f"dumpsys package {APP}")).group(1)
+    before = version()
+    # On a real display a person allows this on the screen, once.
+    sh(f"appops set {APP} REQUEST_INSTALL_PACKAGES allow")
+    cms.call("PUT", "/api/player-app?name=update.apk", open(args.update_apk, "rb").read())
+    asked = []
+
+    def installed():
+        if cms.call("GET", "/api/player-app")["installed"] == 1:
+            return True
+        # Android asks on the screen, at least the first time. A person
+        # confirms there; here the test presses the button.
+        sh("rm -f /sdcard/ui.xml; uiautomator dump /sdcard/ui.xml")
+        xml = sh("cat /sdcard/ui.xml")
+        if "packageinstaller" not in xml and "permissioncontroller" not in xml:
+            return False
+        for label in ("Update", "Install", "Allow from this source", "Continue", "Settings"):
+            if found := re.search(rf'text="{label}"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml, re.I):
+                x1, y1, x2, y2 = map(int, found.groups())
+                asked.append(label)
+                shot(f"8-update-question-{len(asked)}")
+                sh(f"input tap {(x1 + x2) // 2} {(y1 + y2) // 2}")
+                if label in ("Allow from this source", "Settings"):
+                    time.sleep(1)
+                    sh("input keyevent BACK")
+                break
+        return False
+
+    until("the display installs the app that the CMS offers", installed, 240)
+    check("the installed version is newer", int(version()) > int(before), f"{before} -> {version()}")
+    check("questions that Android asked on the screen", True, ", ".join(asked) or "none")
+
+
 def test(cms):
     print("Device:", sh("getprop ro.product.model"), "with Android", sh("getprop ro.build.version.release"))
     adb("uninstall", APP, check=False)
@@ -298,6 +334,10 @@ def test(cms):
     crashes = lambda: [e["message"] for e in cms.call("GET", f"/api/devices/{device}/events") if e["code"] == "crash"]
     until("the crash is reported to the CMS", crashes, 70)
     check("no other crash happened", all("shell-induced" in m for m in crashes()), f"{len(crashes())} reported")
+
+    if args.update_apk:
+        update(cms)
+        until("the updated app plays", lambda: Screen().colour() == "green", 90)
 
     if args.video:
         media = [cms.upload(os.path.basename(f), open(f, "rb").read()) for f in args.video]

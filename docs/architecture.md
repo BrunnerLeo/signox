@@ -32,10 +32,26 @@ survive a power failure.
 proves the content, cannot contain a path, and makes duplicates visible. The
 content behind a media id never changes, so caches never go stale.
 
-**Files are checked, not converted.** `probe.rs` reads the structure of MP4,
+**Files are checked by Signox itself.** `probe.rs` reads the structure of MP4,
 WebM, JPEG, PNG and WebP. It finds truncated files and codecs that Android does
 not decode, without the size and attack surface of FFmpeg. Thumbnails come from
-the browser that uploads. The price: no transcoding.
+the browser that uploads. Conversion is an option on top: if ffmpeg is
+installed, `convert.rs` runs it for files that the check refused, and the
+result passes the same check. The default image stays without it.
+
+**Alerts leave through one webhook.** A small HTTP client posts JSON to an
+address of the administrator. E-mail would need SMTP, credentials and a
+template; chat services and ntfy accept a webhook and can forward.
+
+**The players update themselves, Android checks the signature.** The CMS only
+stores an APK and names its hash in the manifest. The player downloads it like
+media, into its own directory, and hands it to the package installer. Nothing
+in Signox decides whether a build is genuine: that is the signature check of
+Android against the installed app.
+
+**Groups are resolved on the server.** A manifest lists the schedules that
+apply to its display, whether by name, by group or to all. The player knows
+nothing about groups, so installed players need no update for them.
 
 **The player's secret becomes its credential.** The CMS creates a random
 secret and a short code for a pairing request. Only the player knows the

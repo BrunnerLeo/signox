@@ -349,3 +349,4 @@ progress { width: 10rem; height: 0.6rem; accent-color: var(--petrol); }
   .band > span, .swatch, .tab, .testcard span { forced-color-adjust: none; }
   input.toggle { appearance: auto; }
 }
+.settings dl + input + .actions { margin-top: 0.75rem; }

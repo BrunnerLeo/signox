@@ -57,12 +57,13 @@ set to the owner of the project before publication.
 
 | Test | Result |
 | --- | --- |
-| `cargo test --workspace` | 37 passed: 5 scheduling, 7 server units, 25 API and integration |
-| `npm test` | 10 passed |
-| `:core:test` (JVM) | 22 passed, with the real CMS as counterpart |
-| `:app:testDebugUnitTest` (Robolectric, Android 9 and 14) | 18 passed: 9 tests on 2 versions |
+| `cargo test --workspace` | 47 passed: 5 scheduling, 11 server units, 31 API and integration; 1 test that needs the internet runs on request and passed |
+| `npm test` | 11 passed |
+| `:core:test` (JVM) | 23 passed, with the real CMS as counterpart |
+| `:app:testDebugUnitTest` (Robolectric, Android 9 and 14) | 26 passed: 13 tests on 2 versions |
 | `:app:lintRelease`, warnings as errors | No findings |
 | `scripts/device-test.py` with the release APK, Android TV 14 emulator | All checks passed, see below |
+| The same with `--update-apk`: the display installs a newer build from the CMS | Passed in 2 of 3 runs on 26 December, see [Added later](#added-later) |
 | `scripts/smoke-test.sh native` | 13 of 13 checks passed |
 | `scripts/check.sh` in a fresh clone (25 December, before the last player fixes) | Rust, web and Android passed; the release APK was also built there, unsigned as intended without the key |
 | Built-in TLS: HTTPS request, HSTS, `__Host-` cookie, health check, stop | Worked, by hand with `curl` |
@@ -95,6 +96,34 @@ Reliability cases from the task:
 
 `InterruptionTest` simulates its crash inside the test process. The restart by
 Android after a crash was tested in the emulator.
+
+### Added later
+
+Groups, alerts, the menu PIN, app updates and video conversion were added on
+26 December 2026, after the benchmark. What was run for them:
+
+- The automated tests in the table above cover all five.
+- `scripts/device-test.py --update-apk` on a fresh Android TV 14 emulator: a
+  release build with version code 1 was installed and paired, a build with
+  version code 2 was uploaded to the CMS, and the display installed it and
+  played again. This passed in the second and third of three runs. In the
+  first run the script did not yet allow Signox to install apps, so Android
+  showed its settings instead; the script now does what a person does once on
+  the screen. Android 14 asked “Update?” in every run, because each run starts
+  with a newly installed app.
+- In the first of those runs, the check “playback continues without the CMS”
+  saw only one of the two videos for 12 seconds. It passed in the two runs
+  after it and in all earlier ones. The cause is not known.
+- The menu PIN was tried on the same emulator: no question without a PIN, the
+  question with one, a wrong PIN refused, the right one accepted, and the
+  question still asked after the CMS was stopped.
+- The webhook client delivered to a local receiver in the tests and verified a
+  real certificate in the test that needs the internet.
+
+Not run: ffmpeg itself, which is not installed here; the tests use a stand-in
+program, so the arguments passed to ffmpeg have never produced a video. The
+webhook against a real chat service. The `with-ffmpeg` image. Updates on a real
+television, where manufacturers may always ask or forbid installations.
 
 ## Tests that were not executed
 
@@ -159,8 +188,8 @@ video on the Mac, and the test videos have a very low bit rate.
 
 | APK | Bytes |
 | --- | --- |
-| Release | 612,671 (0.6 MB) |
-| Debug | 3,886,849 (3.9 MB) |
+| Release | 615,415 (0.6 MB) |
+| Debug | 3,955,089 (3.9 MB) |
 
 Both are in `dist/` on the build machine, which is not part of the repository.
 To build them: `cd android && ./gradlew :app:assembleDebug :app:assembleRelease`.

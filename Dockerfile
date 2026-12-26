@@ -21,6 +21,27 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     && cp target/release/signox-server /signox-server \
     && mkdir -p /empty/data /empty/backups
 
+# ---- Image with ffmpeg -------------------------------------------------------
+# Optional: `docker build --target with-ffmpeg`. The CMS then converts videos
+# that the players cannot show. Larger, and with a shell; the default image
+# below has neither.
+FROM alpine:3 AS with-ffmpeg
+RUN apk add --no-cache ffmpeg
+COPY --from=server /signox-server /signox-server
+COPY --from=web /src/dist /web
+COPY --from=server --chown=10001:10001 /empty/ /
+ENV SIGNOX_LISTEN=0.0.0.0:8080 \
+    SIGNOX_DATA_DIR=/data \
+    SIGNOX_WEB_DIR=/web
+USER 10001:10001
+VOLUME ["/data"]
+EXPOSE 8080
+STOPSIGNAL SIGTERM
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+    CMD ["/signox-server", "healthcheck"]
+ENTRYPOINT ["/signox-server"]
+CMD ["serve"]
+
 # ---- Image -----------------------------------------------------------------
 FROM scratch
 LABEL org.opencontainers.image.title="Signox CMS" \

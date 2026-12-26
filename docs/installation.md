@@ -47,7 +47,36 @@ Docker as well.
 | `SIGNOX_LISTEN` | `0.0.0.0:8080` | Address inside the container |
 | `SIGNOX_DATA_DIR`, `SIGNOX_WEB_DIR` | `data`, `web/dist` | Directories |
 | `SIGNOX_HEALTH_PORT` | `8081` | Loopback port for the health check with HTTPS |
+| `SIGNOX_FFMPEG` | found in `PATH` | Path of ffmpeg for [converting videos](#video-conversion); `off` turns it off |
 | `SIGNOX_LOG` | `info` | `error`, `warn`, `info` or `debug` |
+
+### Video conversion
+
+Signox stores H.264, HEVC, VP8, VP9 and AV1 as they are. With ffmpeg on the
+server, other videos are converted to H.264 (at most 1920×1080, 30 frames per
+second) while they are uploaded, instead of being refused. One conversion runs
+at a time, limited to an hour.
+
+The default image has no ffmpeg. Build the variant with it and give it more
+memory, e.g. `SIGNOX_MEMORY=1g` in `.env`:
+
+```yaml
+# compose.override.yaml
+services:
+  cms:
+    build:
+      target: with-ffmpeg
+```
+
+Without Docker, install ffmpeg with libx264 so that it is in the `PATH` of the
+server. The log says at the start whether it was found.
+
+### Alerts
+
+**Settings → Alerts** takes the address of an incoming webhook, e.g. of Slack,
+Mattermost or ntfy. Signox posts there when a display had no contact for the
+chosen time and when it returns. There is no e-mail; a webhook service can
+forward to it.
 
 ### HTTPS
 
@@ -87,8 +116,8 @@ location / {
 
 ## Backup and restore
 
-A backup is a directory with a consistent copy of the database and all media,
-each file verified by its SHA-256. The CMS keeps running meanwhile.
+A backup is a directory with a consistent copy of the database, all media and
+the APK for the players, each file verified by its SHA-256. The CMS keeps running meanwhile.
 
 ```sh
 scripts/backup.sh             # writes backups/signox-<time>, keeps the last 14
@@ -177,6 +206,34 @@ or open the APK on the device and allow the installation from that source.
 3. In the dashboard choose **Displays → Pair display** and enter the code.
 
 The menu opens with **Back** on a remote control or with a long press.
+
+### Update the app from the dashboard
+
+**Settings → App on the displays** takes a newer APK. Every paired display
+downloads it, checks it and installs it, and the page shows how many displays
+run it. Conditions:
+
+- The APK is signed with the same key as the installed app, has the same
+  package name and no older version. A debug build cannot replace a release
+  build. A refusal appears in the messages of the display.
+- Android asks on the screen before it installs, at least the first time:
+  someone has to allow Signox to install apps and confirm. Until then the
+  question covers the content. To allow it in advance:
+  `adb shell appops set org.signox.player REQUEST_INSTALL_PACKAGES allow`.
+  From Android 12 on, later updates install without a question on most devices;
+  some manufacturers always ask.
+- The app restarts by itself only if it [starts automatically](#start-automatically).
+
+Try a new build on one display before you upload it for all: remove the other
+displays' network or pair a test display with a second CMS.
+
+### PIN for the menu
+
+**Settings** takes a PIN of 4 to 8 digits. Displays then ask for it before
+their menu opens, also without a connection. After five wrong attempts the
+question is blocked for a minute. A display that is not paired has no PIN. If
+the server is lost, such a display can only be reset by deleting the data of
+the app in Android's settings.
 
 ### Start automatically
 

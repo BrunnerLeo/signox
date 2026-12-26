@@ -18,6 +18,10 @@
 | Redirects | The player never follows them, so a credential cannot reach another host |
 | Container | Empty base image, user 10001, read-only file system, no capabilities, memory limit |
 | Secrets | From the environment or a file, never in the repository; backups contain no sessions |
+| Menu of the player | Optional PIN from the CMS, five attempts per minute |
+| App updates | The player verifies the SHA-256 from its manifest, package name and version; Android verifies the signature against the installed app |
+| Webhook | Address must be HTTP or HTTPS without credentials; no redirects; certificates are verified; only the administrator sets it |
+| Conversion | ffmpeg gets binary files only and only the `file` protocol, so playlists cannot make it read other files; one at a time, with a time limit |
 | Code | `unsafe` is forbidden in all crates of this project |
 
 ## Limitations
@@ -40,9 +44,11 @@
    the player they are in the private storage of the app; a rooted device or
    physical access defeats that. The same holds for its credential, which opens
    only its own content and can be revoked.
-7. **The player's menu has no PIN.** Whoever has the remote control or can touch
-   the screen can change the server. Use Android's screen pinning or a device
-   policy for public places.
+7. **The player's menu is open unless a PIN is set** in the settings. Then
+   whoever has the remote control or can touch the screen can change the
+   server. The PIN is stored readable on the server and on the displays and
+   does not protect against Android's own settings, where the data of the app
+   can be deleted. Use screen pinning or a device policy for public places.
 8. **Media decoders are an attack surface** of Android. The CMS checks the
    structure of files, not every stream. Upload only files from trusted sources
    and keep devices updated.
@@ -53,7 +59,17 @@
 11. **Pairing codes** have 30 bits and live for ten minutes. Only a signed-in
     administrator can use one. Compare the device model after pairing, as
     someone in the network could also have requested a code.
-12. **No external audit** and no systematic fuzzing took place.
+12. **The webhook can reach the network of the server.** Whoever is
+    administrator can make the CMS send a POST to any address that the server
+    reaches, including internal ones. The content is fixed and the answer is
+    not shown, apart from its status.
+13. **An uploaded APK reaches every display.** Whoever is administrator and has
+    the signing key controls the software of the displays. Without the key, an
+    APK is refused by Android. Keep the key off the server.
+14. **ffmpeg is a large attack surface.** With conversion on, it parses files
+    that the structure check refused. Only the administrator can upload; run
+    the container variant with its limits, or leave conversion off.
+15. **No external audit** and no systematic fuzzing took place.
 
 ## Reporting
 

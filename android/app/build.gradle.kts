@@ -16,7 +16,8 @@ android {
         applicationId = "org.signox.player"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
+        // A release needs a higher number than the installed app: -Psignox.versionCode=2
+        versionCode = (findProperty("signox.versionCode") as String?)?.toInt() ?: 1
         versionName = "0.1.0"
     }
     signingConfigs {

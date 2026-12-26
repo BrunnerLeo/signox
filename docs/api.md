@@ -41,7 +41,10 @@ Password endpoints allow 5 attempts per address, then one every 12 seconds
 | `GET`, `PUT /api/media/{id}/thumbnail` | JPEG, at most 1024×1024 and 256 KB |
 
 Upload errors: `409 duplicate_media`, `413 too_large`, `422 unsupported_media`,
-`507 storage_full`.
+`507 storage_full`. The answer to an upload has `"converted": true` if the
+server stored the file as H.264 because the original does not play. That
+happens only with ffmpeg on the server, and the answer then comes when the
+conversion is done.
 
 ```sh
 curl -b cookies -H 'X-Signox-Request: 1' --data-binary @promo.mp4 \
@@ -71,7 +74,7 @@ curl -b cookies -H 'X-Signox-Request: 1' --data-binary @promo.mp4 \
 
 ```json
 {"name": "Lunch", "playlist_id": 3, "priority": 50, "enabled": true,
- "all_devices": false, "device_ids": [1, 4],
+ "all_devices": false, "device_ids": [1, 4], "group_ids": [2],
  "rule": {"kind": "weekly", "days": [1, 2, 3, 4, 5],
           "start_time": "11:30", "end_time": "14:00",
           "valid_from": "2026-01-01", "valid_until": null}}
@@ -101,10 +104,47 @@ A display has, besides its settings: `online`, `last_seen_at`, `in_sync` (the
 current content is active on it), `expected_playlist_id`,
 `expected_schedule_id`, `clock_skew_ms` and `status`, its last report.
 
+### Groups
+
+`GET`, `POST /api/groups`, `PUT`, `DELETE /api/groups/{id}`:
+`{"name", "device_ids"}`. A schedule with `group_ids` applies to all displays
+of these groups, in addition to its `device_ids`. Deleting the last group or
+display of a schedule switches the schedule off.
+
 ### Settings
 
-`GET`, `PUT /api/settings`: `{"timezone", "default_playlist_id"}`.
-`GET /api/overview`: version, number of files, storage.
+`GET`, `PUT /api/settings`:
+
+```json
+{"timezone": "Europe/Berlin", "default_playlist_id": 1,
+ "alert_webhook_url": "https://chat.example/hooks/…", "alert_after_minutes": 5,
+ "menu_pin": "0420"}
+```
+
+The last three are optional. `POST /api/settings/alert-test` sends a test
+message to the webhook (`502 webhook_failed` with the reason).
+`GET /api/overview`: version, number of files, storage, `converts_videos`.
+
+The webhook receives a POST with JSON when a display had no contact for
+`alert_after_minutes` (2 to 1440), and again when it returns:
+
+```json
+{"event": "display_offline", "text": "Lobby has been offline for 5 minutes.",
+ "display": {"id": 1, "name": "Lobby"}}
+```
+
+`event` is `display_offline`, `display_online` or `test`. Services that show
+the field `text`, such as Slack and Mattermost, need nothing else. Redirects
+are not followed. An alert that cannot be delivered is tried again every 30
+seconds.
+
+### App for the players
+
+| Request | Meaning |
+| --- | --- |
+| `GET /api/player-app` | The offered APK with `installed` of `displays`, or `null` |
+| `PUT /api/player-app?name=<file name>` | Upload; the request body is the APK, at most 200 MB |
+| `DELETE /api/player-app` | Stops offering it |
 
 ## Device API
 
@@ -136,6 +176,12 @@ with `304` after `wait`.
 
 `GET /api/device/media/{id}` returns a file, supports `Range`, and answers `404`
 for media outside the device's own manifest.
+
+Optional parts of the manifest: `device.menu_pin`, the digits that the player
+asks for before its menu opens, and `app` with `{"sha256", "size"}` of the APK
+that the display should run. `GET /api/device/app` returns that file, with
+`Range`. The player reports the hash of its installed APK as `app_sha256` in
+its status.
 
 ### Status
 
