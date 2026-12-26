@@ -17,6 +17,7 @@
 | Browser cache | Full media needs authorization before reuse. Thumbnail and APK responses use `no-store`. |
 | TLS | rustls with TLS 1.2 and 1.3 in the server, or a reverse proxy; the player checks certificates or pins one confirmed fingerprint |
 | Redirects | The player never follows them, so a credential cannot reach another host |
+| Player crashes | Signox records the exception type and code location. It omits free-form exception messages and causes. Older crash files and queued crash reports produce a generic event. |
 | Container | Empty base image, user 10001, read-only file system, no capabilities, memory limit |
 | Secrets | From the environment or a file, never in the repository; backups contain no sessions |
 | Menu of the player | Optional PIN from the CMS, five attempts per minute |

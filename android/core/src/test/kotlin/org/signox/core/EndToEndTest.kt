@@ -494,6 +494,23 @@ class LimitsTest : EndToEnd() {
     }
 
     @Test
+    fun `a player upgrade redacts old queued crash text before reconnecting`() {
+        val old = player()
+        val id = old.pairWith(cms)
+        cms.kill()
+        old.agent.event("crash", "The app restarted after an error: private-details")
+        old.agent.event("playback", "Another event")
+        old.close()
+        val current = player()
+        assertTrue(current.state.events.none { "private-details" in it.getString("message") })
+        cms.start()
+        current.agent.start()
+        val history = { cms.call("GET", "/api/devices/$id/events") }
+        await("both queued events") { "Another event" in history() && "crash" in history() }
+        assertFalse("private-details" in history())
+    }
+
+    @Test
     fun `events survive restarts while the CMS is away`() {
         val first = player()
         val id = first.pairWith(cms)

@@ -34,6 +34,7 @@ import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowActivityManager
 import org.robolectric.shadows.ShadowAlertDialog
+import org.robolectric.shadows.ShadowLog
 import org.robolectric.shadows.ShadowStatFs
 import org.signox.core.Connection
 import org.signox.core.Manifest
@@ -147,6 +148,35 @@ class MainActivityTest {
         assertFalse(marker.exists())
         assertTrue(app.state.events.any { it.getString("code") == "crash" && hash !in it.getString("message") })
         await("the next image appears") { visible(R.id.image) }
+    }
+
+    @Test
+    @Config(sdk = [34])
+    fun `crash diagnostics omit exception messages from logs disk and events`() {
+        store("poster.png")
+        val marker = File(app.noBackupFilesDir, "crash.txt")
+        val secret = "private-exception-detail"
+        app.recovery.record(IllegalStateException("Bearer $secret", IOException(secret)))
+        assertFalse(secret in marker.readText())
+        val log = ShadowLog.getLogsForTag("Signox").last()
+        assertNull(log.throwable)
+        assertFalse(secret in log.msg)
+        app.recovery.recover(app.agent)
+        val event = app.state.events.last().getString("message")
+        assertTrue("IllegalStateException" in event)
+        assertFalse(secret in event)
+    }
+
+    @Test
+    @Config(sdk = [34])
+    fun `the crash report from an older player cannot forward a private message`() {
+        store("poster.png")
+        val marker = File(app.noBackupFilesDir, "crash.txt")
+        marker.writeText("${System.currentTimeMillis()}\nFailed to connect with private-details\n")
+        app.recovery.recover(app.agent)
+        assertFalse(marker.exists())
+        assertEquals("crash", app.state.events.last().getString("code"))
+        assertFalse("private-details" in app.state.events.last().getString("message"))
     }
 
     @Test

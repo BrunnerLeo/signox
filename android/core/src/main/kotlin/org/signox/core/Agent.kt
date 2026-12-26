@@ -116,6 +116,19 @@ class Agent(
     private class StoppedException : RuntimeException()
 
     init {
+        // A 0.2.0 player may already have queued an exception message for
+        // delivery. Strip it in memory even if storage is temporarily full.
+        var redacted = false
+        for (event in events) {
+            if (event.optString("code") == "crash" &&
+                event.optString("message").startsWith("The app restarted after an error: ")
+            ) {
+                event.put("message", "The app restarted after an error.")
+                redacted = true
+            }
+        }
+        if (redacted) saveEvents()
+
         // A newly saved server has neither a token nor a pending offer.
         // Finish a change interrupted before cleanup, before the screen,
         // pairing loop or event reporter can use the previous server's data.

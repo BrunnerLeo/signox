@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.util.Log
 import java.io.File
 import org.signox.core.Agent
 import org.signox.core.Media
@@ -39,9 +40,11 @@ internal class CrashRecovery(private val context: Context) {
     }
 
     fun record(error: Throwable) {
-        val at = error.stackTrace.firstOrNull()?.let { " at ${it.fileName}:${it.lineNumber}" }.orEmpty()
-        val message = error.toString().take(500).replace('\n', ' ')
-        marker.writeText("${System.currentTimeMillis()}\n$message$at\n${current.orEmpty()}")
+        // Exception messages and causes may contain request or media data.
+        val at = error.stackTrace.firstOrNull()?.let { " at ${it.className}.${it.methodName}:${it.lineNumber}" }.orEmpty()
+        val detail = (error.javaClass.name + at).take(450)
+        Log.e("Signox", "Player crash: $detail")
+        marker.writeText("${System.currentTimeMillis()}\nv2\n${current.orEmpty()}\n$detail")
     }
 
     /** Called once on process start, before playback. Retain several hashes
@@ -59,7 +62,10 @@ internal class CrashRecovery(private val context: Context) {
             val at = lines.firstOrNull()?.toLongOrNull() ?: return
             val hash = lines.getOrNull(2)
             if (hash != null && hash in valid && now - at in 0 until RETRY_MS) recent[hash] = at
-            agent.event("crash", "The app restarted after an error: ${lines.getOrNull(1).orEmpty()}", at)
+            // Older markers contain an unfiltered exception on line two.
+            val detail = if (lines.getOrNull(1) == "v2") lines.getOrNull(3) else null
+            val message = detail?.let { "The app restarted after $it." } ?: "The app restarted after an error."
+            agent.event("crash", message, at)
         } else if (Build.VERSION.SDK_INT >= 30) {
             val exit = runCatching {
                 context.getSystemService(ActivityManager::class.java)

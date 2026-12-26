@@ -86,9 +86,8 @@ class SignoxApp : Application(), Agent.Listener {
     @SuppressLint("DefaultUncaughtExceptionDelegation")
     private fun installCrashHandler() {
         val started = SystemClock.elapsedRealtime()
-        Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+        Thread.setDefaultUncaughtExceptionHandler { _, error ->
             try {
-                Log.e("Signox", "crash on ${thread.name}", error)
                 // A full disk must not prevent the restart alarm.
                 try {
                     recovery.record(error)
