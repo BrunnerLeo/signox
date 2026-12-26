@@ -5,7 +5,6 @@ import java.time.Instant
 import java.time.ZoneId
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** The same vectors run against the Rust implementation in the CMS. */
@@ -31,8 +30,8 @@ class ScheduleVectorsTest {
     }
 
     @Test
-    fun `hand-written vectors`() = assertTrue(run("schedule-vectors.json") >= 24)
+    fun `hand-written vectors`() = assertEquals(24, run("schedule-vectors.json"))
 
     @Test
-    fun `generated vectors`() = assertTrue(run("schedule-vectors-generated.json") >= 500)
+    fun `generated vectors`() = assertEquals(600, run("schedule-vectors-generated.json"))
 }

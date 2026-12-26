@@ -49,17 +49,69 @@ fn run(json: &str) -> usize {
 
 #[test]
 fn hand_written_vectors() {
-    assert!(run(include_str!("../../../testdata/schedule-vectors.json")) >= 24);
+    assert_eq!(
+        run(include_str!("../../../testdata/schedule-vectors.json")),
+        24
+    );
 }
 
 #[test]
 fn generated_vectors() {
     // Pins today's behaviour; the Kotlin port must agree with every case.
-    assert!(
+    assert_eq!(
         run(include_str!(
             "../../../testdata/schedule-vectors-generated.json"
-        )) >= 500
+        )),
+        600
     );
+}
+
+#[test]
+fn generated_cases_cover_open_windows_near_both_changes_in_each_zone() {
+    let file: File = serde_json::from_str(include_str!(
+        "../../../testdata/schedule-vectors-generated.json"
+    ))
+    .unwrap();
+    assert!(file.cases.iter().all(|c| !c.schedules.is_empty()));
+    assert!(file.cases.iter().filter(|c| c.default.is_none()).count() >= 100);
+    assert!(
+        file.cases
+            .iter()
+            .filter(|c| !c.unplayable.is_empty())
+            .count()
+            >= 100
+    );
+    for zone in [
+        "Europe/Berlin",
+        "America/New_York",
+        "America/St_Johns",
+        "Australia/Lord_Howe",
+        "Pacific/Auckland",
+    ] {
+        let tz = time_zone(zone).unwrap();
+        let (mut spring, mut autumn) = (0, 0);
+        for case in file
+            .cases
+            .iter()
+            .filter(|c| c.tz == zone && c.schedule.is_some())
+        {
+            let offset = |hours: i64| {
+                tz.to_offset(
+                    Timestamp::from_millisecond(case.now.as_millisecond() + hours * 3_600_000)
+                        .unwrap(),
+                )
+            };
+            match offset(-36).cmp(&offset(36)) {
+                std::cmp::Ordering::Less => spring += 1,
+                std::cmp::Ordering::Greater => autumn += 1,
+                std::cmp::Ordering::Equal => {}
+            }
+        }
+        assert!(
+            spring >= 20 && autumn >= 20,
+            "{zone}: {spring} spring and {autumn} autumn"
+        );
+    }
 }
 
 fn weekly(id: i64, playlist_id: i64, priority: i64, start: &str, end: &str) -> Schedule {

@@ -31,7 +31,8 @@ of Android Studio works) and `ANDROID_HOME`.
 - **Scheduling exists twice**: `crates/signox-core/src/schedule.rs` and
   `android/core/.../Schedule.kt`. Change both, add a case to
   `testdata/schedule-vectors.json`, and regenerate the other vectors with
-  `cargo run -p signox-core --example generate_vectors`.
+  `cargo run -p signox-core --example generate_vectors > testdata/schedule-vectors-generated.json`.
+  Update the hand-written vector counts in both test suites when adding cases.
 - **The device API must stay compatible** with players already installed. Add
   fields, do not change or remove them. The player ignores what it does not
   know.

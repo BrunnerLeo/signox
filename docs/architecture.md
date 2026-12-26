@@ -91,8 +91,9 @@ first occurrence.
 timeline and for monitoring, the player for playback. Sharing Rust through JNI
 would add native libraries for up to four ABIs, the NDK, and a second kind of
 crash to the player, to save about 150 lines. Instead, both implementations run
-the same 624 test vectors, 600 of them generated around DST changes and year
-boundaries.
+the same 624 test vectors. There are 24 hand-written cases, 400 within three
+hours of actual 2026 clock changes in five zones, and 200 around New Year
+or leap day. The generated cases vary defaults and unavailable playlists.
 
 **No Android framework beyond Media3.** HTTP, JSON, TLS and views come from the
 platform. The player has one activity and two background threads. This keeps the
