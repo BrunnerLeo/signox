@@ -347,3 +347,12 @@ scripts/smoke-test.sh docker    # isolated Compose project on port 18080
 scripts/smoke-test.sh native    # the local release binary
 python3 scripts/device-test.py <serial>   # the player; deletes its content and restarts the device
 ```
+
+Only run the device test on a disposable device. It uninstalls the player,
+grants test permissions and reboots. Add `--upgrade-from previous.apk` to
+pair the older player and deliver the upgrade through the CMS. The test stops
+the server, restarts the upgraded player and samples both cached videos.
+Add `--offline-upgrade` to stop the server *before* installation and install
+over USB with `adb install -r` instead. Use `--offline-schedule` to cross a
+real schedule boundary while offline. Frame samples report their rate and
+cannot rule out a short transition missed between samples.

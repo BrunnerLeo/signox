@@ -8,7 +8,8 @@ for the structure.
 | Task | Command |
 | --- | --- |
 | Rust, dashboard and player suites | `scripts/check.sh` |
-| Rust tests | `cargo test` |
+| Rust tests | `cargo test --locked --workspace` |
+| Rust lint | `cargo clippy --locked --workspace --all-targets -- -D warnings` |
 | Dashboard | `cd web && npm ci && npm test && npm run build` |
 | Dashboard with live reload | `npm run dev` in `web`, with the CMS on port 8080 |
 | Responsive dashboard in Chrome | `cd web && npm run test:browser` after building the debug server and dashboard. Uses installed Chrome or `CHROME_BIN` |
@@ -17,7 +18,7 @@ for the structure.
 | Deployment test | `scripts/smoke-test.sh native`, `docker` or `docker-ffmpeg` |
 | HTTPS, first password file and IPv6 | `python3 scripts/test-transport.py` with the release server or `SIGNOX_SERVER_BINARY` |
 | Player on a device or emulator (resets the player, restarts the device) | `python3 scripts/device-test.py <serial>` |
-| License texts, after a change of dependencies | `python3 scripts/licenses.py` |
+| License texts, after a change of dependencies | `python3 scripts/licenses.py` with the Android SDK and JDK configured |
 | Measurements | `cargo build --release && python3 scripts/measure.py` |
 | Reject an interrupted measurement | `SIGNOX_SERVER_BINARY=target/debug/signox-server python3 scripts/test-measure.py` |
 | Package a release | `SIGNOX_PREVIOUS_APK=path/to/previous.apk scripts/package.sh dist/releases` from a clean checkout |

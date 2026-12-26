@@ -9,6 +9,7 @@ if [ "${SIGNOX_REQUIRE_ANDROID:-0}" = 1 ] && [ -z "${ANDROID_HOME:-}" ]; then
 fi
 scripts/test-package.sh
 python3 scripts/test-licenses.py
+python3 scripts/test-device-frame.py
 logs=$(mktemp -d)
 trap 'rm -rf "$logs"' EXIT
 

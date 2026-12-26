@@ -8,7 +8,8 @@ Checks what is really on the screen. WARNING: removes an installed Signox
 player with all its content from the device, and restarts the device.
 Needs adb, target/release/signox-server, web/dist and the videos of testdata.
 """
-import argparse, http.client, json, os, re, struct, subprocess, sys, tempfile, time
+import argparse, http.client, json, os, re, socket, subprocess, sys, tempfile, time
+from device_frame import Frame
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 APP = "org.signox.player"
@@ -18,15 +19,19 @@ args.add_argument("--apk", default=f"{ROOT}/android/app/build/outputs/apk/releas
 args.add_argument("--no-reboot", action="store_true")
 args.add_argument("--offline-schedule", action="store_true", help="also cross a real schedule boundary offline")
 args.add_argument("--upgrade-from", help="pair on this older APK, then upgrade to --apk before playback tests")
+args.add_argument("--offline-upgrade", action="store_true", help="install --apk over --upgrade-from with the CMS stopped")
 args.add_argument("--update-apk", help="a newer build with the same signature; the display must install it from the CMS")
 args.add_argument("--shots", help="folder for screenshots")
 args.add_argument("--video", action="append", help="also measure with this file; can be repeated")
 args.add_argument("--minutes", type=float, default=1, help="duration of the measurement")
 args = args.parse_args()
+if args.offline_upgrade and not args.upgrade_from:
+    sys.exit("--offline-upgrade requires --upgrade-from")
 sdk = os.environ.get("ANDROID_HOME", os.path.expanduser("~/Library/Android/sdk"))
 ADB = [f"{sdk}/platform-tools/adb"] + (["-s", args.serial] if args.serial else [])
-PORT = 18090
-COLOURS = {"red": (200, 30, 30), "blue": (30, 60, 200), "green": (20, 140, 60), "black": (0, 0, 0)}
+with socket.socket() as available:
+    available.bind(("127.0.0.1", 0))
+    PORT = available.getsockname()[1]
 failures = 0
 
 
@@ -41,22 +46,8 @@ def sh(command, check=False):
     return adb("shell", command, check=check)
 
 
-class Screen:
-    def __init__(self):
-        data = adb("exec-out", "screencap", raw=True)
-        self.width, self.height = struct.unpack("<II", data[:8])
-        self.data = data[len(data) - self.width * self.height * 4:]
-
-    def at(self, x, y):
-        i = (int(y * (self.height - 1)) * self.width + int(x * (self.width - 1))) * 4
-        return tuple(self.data[i:i + 3])
-
-    def colour(self, x=0.5, y=0.15):
-        """The test videos have a plain background in the upper part."""
-        r = self.at(x, y)
-        name, distance = min(((n, max(abs(a - b) for a, b in zip(r, c))) for n, c in COLOURS.items()), key=lambda p: p[1])
-        return name if distance < 45 else str(r)
-
+def Screen():
+    return Frame(adb)
 
 def shot(name):
     if args.shots:
@@ -88,10 +79,14 @@ def until(what, condition, seconds=30):
     return None
 
 
+def ui_dump():
+    name = f"/data/local/tmp/signox-{os.urandom(8).hex()}.xml"
+    return sh(f"uiautomator dump {name} >/dev/null && cat {name}; rm -f {name}")
+
+
 def texts():
     """Visible texts by view id."""
-    sh("rm -f /sdcard/ui.xml; uiautomator dump /sdcard/ui.xml")
-    xml = sh("cat /sdcard/ui.xml")
+    xml = ui_dump()
     return {i: t for t, i in re.findall(r'text="([^"]*)" resource-id="[^"]*:id/(\w+)"', xml)}
 
 
@@ -105,7 +100,8 @@ def start_app():
 
 class Cms:
     def __init__(self, folder):
-        self.env = dict(os.environ, SIGNOX_LISTEN=f"127.0.0.1:{PORT}", SIGNOX_DATA_DIR=f"{folder}/data",
+        self.env = dict(SIGNOX_LISTEN=f"127.0.0.1:{PORT}", SIGNOX_DATA_DIR=f"{folder}/data",
+                        SIGNOX_FFMPEG="off",
                         SIGNOX_ADMIN_PASSWORD=os.urandom(12).hex(), SIGNOX_WEB_DIR=f"{ROOT}/web/dist")
         self.log = open(f"{folder}/log", "w")
         self.cookie = ""
@@ -116,11 +112,17 @@ class Cms:
     def start(self):
         self.process = subprocess.Popen([f"{ROOT}/target/release/signox-server"], env=self.env, stdout=self.log, stderr=self.log)
         for _ in range(100):
+            if self.process.poll() is not None:
+                raise RuntimeError("The test CMS exited during startup")
             try:
-                http.client.HTTPConnection("127.0.0.1", PORT).connect()
+                with socket.create_connection(("127.0.0.1", PORT), timeout=1):
+                    pass
                 break
             except OSError:
                 time.sleep(0.05)
+        else:
+            self.stop()
+            raise RuntimeError("The test CMS did not start")
         adb("reverse", f"tcp:{PORT}", f"tcp:{PORT}")
 
     def stop(self):
@@ -153,14 +155,15 @@ class Cms:
 
 def colours(seconds):
     """Colours in their order, and how many of the pictures were black."""
-    seen, black, count, end = [], 0, 0, time.time() + seconds
-    while time.time() < end:
+    seen, black, count, start = [], 0, 0, time.monotonic()
+    while time.monotonic() - start < seconds:
         c = Screen().colour()
         count += 1
         black += c == "black"
         if not seen or seen[-1] != c:
             seen.append(c)
-    return seen, black, count
+    rate = count / (time.monotonic() - start)
+    return seen, black, f"{black} black of {count} samples at {rate:.2f} samples/s"
 
 
 def cpu_ticks(pid):
@@ -199,8 +202,7 @@ def update(cms, apk, device):
             return True
         # Android asks on the screen, at least the first time. A person
         # confirms there; here the test presses the button.
-        sh("rm -f /sdcard/ui.xml; uiautomator dump /sdcard/ui.xml")
-        xml = sh("cat /sdcard/ui.xml")
+        xml = ui_dump()
         if "packageinstaller" not in xml and "permissioncontroller" not in xml:
             return False
         for label in ("Update", "Install", "Allow from this source", "Continue", "Settings"):
@@ -230,7 +232,6 @@ def test(cms):
     # As described in the installation guide; without it, Android blocks the
     # start after booting and after a crash.
     sh(f"appops set {APP} SYSTEM_ALERT_WINDOW allow; appops write-settings")
-    adb("logcat", "-c")
     start_app()
     until("the app asks for the server", lambda: "address" in texts())
     shot("1-setup")
@@ -254,20 +255,31 @@ def test(cms):
     cms.call("PUT", "/api/settings", {"timezone": "UTC", "default_playlist_id": loop})
     until("a video is on the screen", lambda: Screen().colour() in ("red", "blue"))
     if args.upgrade_from:
-        update(cms, args.apk, device)
-        until("the upgraded player keeps its playlist", lambda: Screen().colour() in ("red", "blue"), 90)
+        if args.offline_upgrade:
+            cms.stop()
+            adb("install", "-r", args.apk)
+        else:
+            update(cms, args.apk, device)
+            cms.stop()
+        sh(f"am force-stop {APP}", check=True)
+        start_app()
+        until("the upgraded player starts offline", lambda: Screen().colour() in ("red", "blue"), 90)
+        seen, black, sample = colours(12)
+        check("both cached videos survive the upgrade offline", set(seen) == {"red", "blue"} and not black,
+              " ".join(seen) + ", " + sample)
+        cms.start()
     shot("3-video")
-    seen, black, count = colours(16)
+    seen, black, sample = colours(16)
     check("both videos repeat in order", len(seen) >= 5 and set(seen) == {"red", "blue"}, " ".join(seen))
-    check("no black picture between videos", black == 0, f"{black} of {count} pictures")
+    check("no black frames in sampled video transitions", black == 0, sample)
     until("the CMS shows the display playing", lambda: cms.call("GET", f"/api/devices/{device}")["in_sync"])
 
     cms.playlist("Loop", red, image, blue, id=loop)
-    until("an image is on the screen", lambda: Screen().colour() not in ("red", "blue", "black"))
+    until("an image is on the screen", lambda: Screen().colour() == "poster")
     shot("4-image")
-    seen, black, count = colours(16)
-    check("videos and an image alternate", len(set(seen)) == 3, " ".join(seen))
-    check("no black picture around the image", black == 0, f"{black} of {count} pictures")
+    seen, black, sample = colours(16)
+    check("videos and an image alternate", set(seen) == {"red", "blue", "poster"}, " ".join(seen))
+    check("no black frames in sampled image transitions", black == 0, sample)
 
     now = time.time()
     local = lambda s: time.strftime("%Y-%m-%dT%H:%M", time.gmtime(s))
@@ -284,11 +296,16 @@ def test(cms):
         cms.playlist("Loop", red, id=loop)
         cms.call("PUT", f"/api/devices/{device}", settings)
         if degrees:
-            # 640x360 turned by a quarter fills only the middle of the screen.
-            until("the picture is turned", lambda: (s := Screen()).colour(0.5, 0.5) != "black" and s.colour(0.05, 0.15) == "black")
+            def turned():
+                s = Screen()
+                if s.width < s.height:
+                    return s.colour(0.85, 0.15) == "red"
+                return s.colour(0.5, 0.5) != "black" and s.colour(0.05, 0.15) == "black"
+            until("the picture is turned", turned)
             shot("5-turned")
         else:
-            until("the picture is straight again", lambda: Screen().colour(0.05, 0.15) == "red")
+            until("the picture is straight again", lambda: (s := Screen()).colour(0.05) == "red" and
+                  (s.width >= s.height or s.colour(0.85, 0.15) == "black"))
 
     # Valid structure, damaged pictures: the CMS cannot notice this.
     data = bytearray(open(f"{ROOT}/testdata/media/blue-3s.mp4", "rb").read())
@@ -329,8 +346,8 @@ def test(cms):
         time.sleep(max(0, end - time.time() - 3))
         check("scheduled playback lasts until the boundary", Screen().colour() == "green")
         until("the default returns on time offline", lambda: Screen().colour() in ("red", "blue"), 12)
-    seen, black, count = colours(12)
-    check("playback continues without the CMS", set(seen) == {"red", "blue"} and not black, " ".join(seen))
+    seen, black, sample = colours(12)
+    check("playback continues without the CMS", set(seen) == {"red", "blue"} and not black, " ".join(seen) + ", " + sample)
     sh(f"am force-stop {APP}")
     start_app()
     until("the app plays offline after a restart", lambda: Screen().colour() in ("red", "blue"))
