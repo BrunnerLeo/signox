@@ -63,7 +63,9 @@
     administrator can make the CMS send a POST to any address that the server
     reaches, including internal ones. The content is fixed and the answer is
     not shown, apart from its status.
-13. **An uploaded APK reaches every display.** Whoever is administrator and has
+13. **The administrator chooses the scope of app updates.** A pilot limits
+    distribution, but its installation report is self-reported by that player.
+    Confirm playback on the display before promoting. Whoever is administrator and has
     the signing key controls the software of the displays. Without the key, an
     APK is refused by Android. Keep the key off the server.
 14. **ffmpeg is a large attack surface.** With conversion on, it parses files

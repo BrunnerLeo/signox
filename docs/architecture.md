@@ -44,7 +44,11 @@ address of the administrator. E-mail would need SMTP, credentials and a
 template; chat services and ntfy accept a webhook and can forward.
 
 **The players update themselves, Android checks the signature.** The CMS only
-stores an APK and names its hash in the manifest. The player downloads it like
+stores one APK and names its hash in each eligible manifest. Both the
+manifest and the download use the same display restriction. For a test
+rollout the administrator can widen the offer only after that display reports
+the exact build. Promotion reuses the file and wakes waiting players. The
+player downloads it like
 media, into its own directory, and hands it to the package installer. Nothing
 in Signox decides whether a build is genuine: that is the signature check of
 Android against the installed app.

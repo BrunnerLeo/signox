@@ -220,9 +220,18 @@ The menu opens with **Back** on a remote control or with a long press.
 
 ### Update the app from the dashboard
 
-**Settings → App on the displays** takes a newer APK. Every paired display
-downloads it, checks it and installs it, and the page shows how many displays
-run it. Conditions:
+1. In **Settings → App on the displays** choose an APK and select one test
+   display. Only that display can download the offer.
+2. Check **Display versions** and verify playback on the test screen.
+   The page checks progress every ten seconds while the tab is visible.
+3. Once the test display reports the exact APK, choose **Offer to all** and
+   confirm. The CMS reuses the same file. Newly paired displays also get it.
+   You can also choose all displays directly on upload.
+4. **Stop offering** stops new downloads. It cannot undo completed installs
+   or cancel an update already handed to Android. Uploading a different APK
+   replaces the previous offer.
+
+Check these conditions on each display.
 
 - The APK is signed with the same key as the installed app, has the same
   package name and no older version. A debug build cannot replace a release
@@ -238,9 +247,6 @@ run it. Conditions:
   unconfirmed build tried again, remove it in the dashboard and upload it
   again. New content is fetched before the app, so an update that fails does
   not hold it up.
-
-Try a new build on one display before you upload it for all: remove the other
-displays' network or pair a test display with a second CMS.
 
 ### PIN for the menu
 

@@ -1,5 +1,5 @@
 //! The APK that the players install by themselves. The CMS stores one file,
-//! names it by its SHA-256 and offers it in every manifest. Android itself
+//! names it by its SHA-256 and offers it to one pilot or all displays. Android
 //! checks the signature, so only a build with the key of the installed app
 //! can replace it.
 
@@ -12,13 +12,13 @@ use axum::{
     http::{HeaderMap, StatusCode},
     response::Response,
 };
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
 use crate::{
     app::Ctx,
     auth::{Admin, Device},
-    error::{ApiError, ApiResult},
+    error::{ApiError, ApiResult, Input},
     media::{receive, serve},
     util::{clean_label, now_ms},
 };
@@ -33,6 +33,33 @@ pub struct PlayerApp {
     pub size: i64,
     name: String,
     uploaded_at: i64,
+    #[serde(default)]
+    pilot_device_id: Option<i64>,
+}
+
+impl PlayerApp {
+    pub fn applies_to(&self, id: i64) -> bool {
+        self.pilot_device_id.is_none_or(|pilot| pilot == id)
+    }
+
+    fn revision(&self) -> String {
+        // Changes only when the offer changes, not on each status report.
+        format!(
+            "{}.{}.{}",
+            self.sha256,
+            self.uploaded_at,
+            self.pilot_device_id.unwrap_or(0)
+        )
+    }
+
+    fn save(&self, conn: &Connection) -> ApiResult<()> {
+        let json = serde_json::to_string(self).map_err(ApiError::internal)?;
+        conn.execute(
+            "INSERT INTO settings VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+            [KEY, &json],
+        )?;
+        Ok(())
+    }
 }
 
 pub fn load(conn: &Connection) -> rusqlite::Result<Option<PlayerApp>> {
@@ -44,28 +71,50 @@ pub fn load(conn: &Connection) -> rusqlite::Result<Option<PlayerApp>> {
 }
 
 #[derive(Serialize)]
+struct Target {
+    id: i64,
+    name: String,
+    version: Option<String>,
+    installed: bool,
+}
+
+#[derive(Serialize)]
 pub struct Overview {
     #[serde(flatten)]
     app: PlayerApp,
-    /// Paired displays, and how many of them run exactly this file.
-    displays: i64,
-    installed: i64,
+    revision: String,
+    /// Only displays eligible for this offer.
+    displays: usize,
+    installed: usize,
+    targets: Vec<Target>,
 }
 
 fn overview(conn: &Connection) -> ApiResult<Option<Overview>> {
     let Some(app) = load(conn)? else {
         return Ok(None);
     };
-    let (displays, installed) = conn.query_row(
-        "SELECT count(*), coalesce(sum(json_extract(status, '$.app_sha256') = ?1), 0)
-         FROM devices WHERE token_hash IS NOT NULL",
-        [&app.sha256],
-        |r| Ok((r.get(0)?, r.get(1)?)),
-    )?;
+    let targets = conn
+        .prepare_cached(
+            "SELECT id, name, json_extract(status, '$.app_version'),
+                json_extract(status, '$.app_sha256') IS ?1
+         FROM devices WHERE token_hash IS NOT NULL AND (?2 IS NULL OR id = ?2)
+         ORDER BY name COLLATE NOCASE, id",
+        )?
+        .query_map(params![app.sha256, app.pilot_device_id], |r| {
+            Ok(Target {
+                id: r.get(0)?,
+                name: r.get(1)?,
+                version: r.get(2)?,
+                installed: r.get(3)?,
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
     Ok(Some(Overview {
+        revision: app.revision(),
         app,
-        displays,
-        installed,
+        displays: targets.len(),
+        installed: targets.iter().filter(|t| t.installed).count(),
+        targets,
     }))
 }
 
@@ -136,8 +185,33 @@ fn check_directory(file: std::fs::File, len: u64) -> Result<bool, rawzip::Error>
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct UploadQuery {
     name: String,
+    pilot_device_id: Option<i64>,
+    expected: Option<String>,
+}
+
+fn changed() -> ApiError {
+    ApiError::conflict(
+        "offer_changed",
+        "The offered app changed. Check the current offer and try again.",
+    )
+}
+
+fn current(conn: &Connection, expected: Option<String>) -> ApiResult<Option<PlayerApp>> {
+    let old = load(conn)?;
+    if let Some(expected) = expected
+        && expected
+            != old
+                .as_ref()
+                .map(PlayerApp::revision)
+                .as_deref()
+                .unwrap_or("none")
+    {
+        return Err(changed());
+    }
+    Ok(old)
 }
 
 pub async fn upload(
@@ -165,7 +239,13 @@ pub async fn upload(
     let saved = app
         .db
         .call(move |conn| {
-            let old = load(conn)?;
+            let old = current(conn, query.expected)?;
+            if let Some(id) = query.pilot_device_id
+                && !conn.query_row(
+                    "SELECT EXISTS (SELECT 1 FROM devices WHERE id = ?1 AND token_hash IS NOT NULL)",
+                    [id], |r| r.get::<_, bool>(0))? {
+                return Err(ApiError::invalid("pilot_device_id", "Choose a paired display."));
+            }
             let target = state.player_app_path(&sha256);
             // In place before the database names it, as with media.
             std::fs::rename(&temp.0, &target)?;
@@ -177,12 +257,9 @@ pub async fn upload(
                 size: size as i64,
                 name,
                 uploaded_at: now_ms(),
+                pilot_device_id: query.pilot_device_id,
             };
-            let json = serde_json::to_string(&value).map_err(ApiError::internal)?;
-            conn.execute(
-                "INSERT INTO settings VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-                [KEY, &json],
-            )?;
+            value.save(conn)?;
             if let Some(old) = old.filter(|old| old.sha256 != sha256) {
                 let _ = std::fs::remove_file(state.player_app_path(&old.sha256));
             }
@@ -193,12 +270,54 @@ pub async fn upload(
     Ok(Json(saved))
 }
 
+#[derive(Deserialize)]
+pub struct Promote {
+    revision: String,
+}
+
+/// Widen the existing offer only after that exact file was reported installed.
+pub async fn promote(
+    State(app): State<Ctx>,
+    _: Admin,
+    Input(input): Input<Promote>,
+) -> ApiResult<Json<Option<Overview>>> {
+    let saved = app
+        .db
+        .call(move |conn| {
+            let mut offer = overview(conn)?.ok_or_else(changed)?;
+            if offer.revision != input.revision || offer.app.pilot_device_id.is_none() {
+                return Err(changed());
+            }
+            if offer.installed != 1 {
+                return Err(ApiError::conflict(
+                    "pilot_not_ready",
+                    "Wait for the test display to report that it has installed this build.",
+                ));
+            }
+            offer.app.pilot_device_id = None;
+            offer.app.save(conn)?;
+            overview(conn)
+        })
+        .await?;
+    app.changed();
+    Ok(Json(saved))
+}
+
+#[derive(Deserialize)]
+pub struct RemoveQuery {
+    expected: Option<String>,
+}
+
 /// Stops offering the file. Displays keep what they have installed.
-pub async fn remove(State(app): State<Ctx>, _: Admin) -> ApiResult<StatusCode> {
+pub async fn remove(
+    State(app): State<Ctx>,
+    _: Admin,
+    Query(query): Query<RemoveQuery>,
+) -> ApiResult<StatusCode> {
     let state = app.clone();
     app.db
         .call(move |conn| {
-            if let Some(old) = load(conn)? {
+            if let Some(old) = current(conn, query.expected)? {
                 conn.execute("DELETE FROM settings WHERE key = ?1", [KEY])?;
                 let _ = std::fs::remove_file(state.player_app_path(&old.sha256));
             }
@@ -219,7 +338,7 @@ pub async fn download(
         .db
         .call(move |c| {
             device.check(c)?;
-            Ok(load(c)?)
+            Ok(load(c)?.filter(|offer| offer.applies_to(device.id)))
         })
         .await?
         .ok_or_else(|| ApiError::not_found("file"))?;

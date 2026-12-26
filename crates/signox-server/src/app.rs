@@ -189,6 +189,7 @@ pub fn router(app: Ctx) -> Router {
             "/api/player-app",
             get(player_app::show).delete(player_app::remove),
         )
+        .route("/api/player-app/promote", post(player_app::promote))
         .route("/api/media", get(media::list))
         .route(
             "/api/media/{id}",

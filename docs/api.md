@@ -144,9 +144,18 @@ seconds.
 
 | Request | Meaning |
 | --- | --- |
-| `GET /api/player-app` | The offered APK with `installed` of `displays`, or `null` |
-| `PUT /api/player-app?name=<file name>` | Upload; the request body is the APK, at most 200 MB |
+| `GET /api/player-app` | The offered APK, or `null` |
+| `PUT /api/player-app?name=<file name>` | Upload an APK as the request body, up to 200 MiB. Add `&pilot_device_id=7` to offer it only to paired display 7. Omit for all displays. |
+| `POST /api/player-app/promote` | Send `{"revision":"…"}` to offer the same APK to all displays after the pilot reports the matching hash. |
 | `DELETE /api/player-app` | Stops offering it |
+
+The offer includes `name`, `size`, `uploaded_at`, `sha256`, `revision`,
+`pilot_device_id` (null for all), counts `installed` and `displays`, and
+`targets` with `id`, `name`, reported `version` and `installed` per eligible
+paired display. A missing pilot leaves the offer restricted to zero displays.
+Use `expected=<revision>` on PUT and DELETE to avoid replacing a newer offer.
+Use `expected=none` for the first upload. A conflict returns 409
+`offer_changed` or `pilot_not_ready`. Fetch the offer again before retrying.
 
 ## Device API
 
@@ -182,7 +191,7 @@ for media outside the device's own manifest.
 Optional parts of the manifest: `device.menu_pin`, the digits that the player
 asks for before its menu opens, and `app` with `{"sha256", "size"}` of the APK
 that the display should run. `GET /api/device/app` returns that file, with
-`Range`. The player reports the hash of its installed APK as `app_sha256` in
+`Range`, or 404 if this display has no offer. The player reports the hash of its installed APK as `app_sha256` in
 its status.
 
 ### Status

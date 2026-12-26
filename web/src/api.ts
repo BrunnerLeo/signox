@@ -71,6 +71,9 @@ export interface Group {
 /** The build of the app that the displays install by themselves. */
 export interface PlayerApp {
   sha256: string;
+  revision: string;
+  pilot_device_id: number | null;
+  targets: { id: number; name: string; version: string | null; installed: boolean }[];
   size: number;
   name: string;
   uploaded_at: number;
@@ -146,6 +149,7 @@ export interface Overview {
   storage_free_bytes: number;
   storage_total_bytes: number;
   max_upload_bytes: number;
+  converts_videos: boolean;
 }
 
 export class ApiError extends Error {
@@ -231,8 +235,13 @@ export const api = {
   deleteSchedule: (id: number) => call<void>("DELETE", `/schedules/${id}`),
 
   playerApp: () => call<PlayerApp | null>("GET", "/player-app"),
-  uploadPlayerApp: (file: File) => call<PlayerApp>("PUT", `/player-app?name=${encodeURIComponent(file.name)}`, file),
-  removePlayerApp: () => call<void>("DELETE", "/player-app"),
+  uploadPlayerApp: (file: File, pilot: number | null, expected: string) => {
+    const query = new URLSearchParams({ name: file.name, expected });
+    if (pilot !== null) query.set("pilot_device_id", String(pilot));
+    return call<PlayerApp>("PUT", `/player-app?${query}`, file);
+  },
+  promotePlayerApp: (revision: string) => call<PlayerApp>("POST", "/player-app/promote", { revision }),
+  removePlayerApp: (revision: string) => call<void>("DELETE", `/player-app?expected=${encodeURIComponent(revision)}`),
 
   groups: () => call<Group[]>("GET", "/groups"),
   saveGroup: (id: number | null, input: { name: string; device_ids: number[] }) =>

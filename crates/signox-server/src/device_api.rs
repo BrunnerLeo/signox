@@ -290,10 +290,12 @@ impl Content {
             playlists,
             schedules,
             media,
-            app: player_app::load(conn)?.map(|app| AppOffer {
-                sha256: app.sha256,
-                size: app.size,
-            }),
+            app: player_app::load(conn)?
+                .filter(|app| app.applies_to(device_id))
+                .map(|app| AppOffer {
+                    sha256: app.sha256,
+                    size: app.size,
+                }),
         }))
     }
 

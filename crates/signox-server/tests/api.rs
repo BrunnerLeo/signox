@@ -394,6 +394,7 @@ async fn every_management_endpoint_needs_a_session() {
         ("GET", "/api/player-app"),
         ("PUT", "/api/player-app?name=a.apk"),
         ("DELETE", "/api/player-app"),
+        ("POST", "/api/player-app/promote"),
         ("GET", "/api/groups"),
         ("POST", "/api/groups"),
         ("PUT", "/api/groups/1"),
@@ -1593,6 +1594,83 @@ async fn invalid_apks_cannot_replace_the_last_offer() {
         put(bytes).await.error(422, "unsupported_media");
     }
     assert_eq!(cms.get("/api/player-app").await.json(), first);
+}
+
+#[tokio::test]
+async fn an_update_can_be_tried_on_one_display_before_rollout() {
+    let cms = Cms::new().await;
+    let (pilot, first) = cms.pair("Workshop").await;
+    let (_, second) = cms.pair("Lobby").await;
+    let put = async |query: &str| {
+        let path = format!("/api/player-app?name=upgrade.apk&{query}");
+        let request = cms.request("PUT", &path).body(apk("pilot").into()).unwrap();
+        send(&cms.router, request).await
+    };
+    let promote = async |revision: &Value| {
+        cms.call(
+            "POST",
+            "/api/player-app/promote",
+            json!({"revision":revision}),
+        )
+        .await
+    };
+    put("pilot_device_id=999").await.error(422, "invalid");
+    put("pilot_devce_id=1").await.expect(400);
+    let allowed = put(&format!("pilot_device_id={pilot}&expected=none"))
+        .await
+        .expect(200)
+        .json();
+    assert_eq!(allowed["displays"], 1);
+    assert_eq!(allowed["targets"][0]["name"], "Workshop");
+    assert_eq!(allowed["pilot_device_id"], pilot);
+    let endpoint = "/api/device/manifest";
+    let manifest = cms.device(&first, endpoint, &[]).await.expect(200).json();
+    assert_eq!(manifest["app"]["sha256"], allowed["sha256"]);
+    cms.device(&first, "/api/device/app", &[]).await.expect(200);
+    let withheld = cms.device(&second, endpoint, &[]).await.expect(200);
+    assert!(withheld.json().get("app").is_none());
+    cms.device(&second, "/api/device/app", &[])
+        .await
+        .expect(404);
+    promote(&allowed["revision"])
+        .await
+        .error(409, "pilot_not_ready");
+    put("expected=none").await.error(409, "offer_changed");
+
+    let post_status = Request::post("/api/device/status")
+        .header("authorization", format!("Bearer {first}"))
+        .header("content-type", "application/json")
+        .body(
+            json!({"app_version":"0.2.0","app_sha256":allowed["sha256"],"os_version":"14",
+          "playback":"idle","cache_bytes":1,"free_bytes":2,"pending_bytes":0,"clock_ms":0})
+            .to_string()
+            .into(),
+        )
+        .unwrap();
+    send(&cms.router, post_status).await.expect(204);
+    promote(&json!("stale")).await.error(409, "offer_changed");
+    let all = promote(&allowed["revision"]).await.expect(200).json();
+    assert_eq!(all["displays"], 2);
+    assert_eq!(all["installed"], 1);
+    assert_eq!(all["sha256"], allowed["sha256"]);
+    assert_ne!(all["revision"], allowed["revision"]);
+    let etag = withheld.headers["etag"].to_str().unwrap();
+    let now = cms
+        .device(&second, endpoint, &[("if-none-match", etag)])
+        .await
+        .expect(200);
+    assert_eq!(now.json()["app"], manifest["app"]);
+    cms.device(&second, "/api/device/app", &[])
+        .await
+        .expect(200);
+    let old = format!(
+        "/api/player-app?expected={}",
+        allowed["revision"].as_str().unwrap()
+    );
+    cms.call("DELETE", &old, Value::Null)
+        .await
+        .error(409, "offer_changed");
+    assert_eq!(cms.get("/api/player-app").await.json(), all);
 }
 
 #[tokio::test]
