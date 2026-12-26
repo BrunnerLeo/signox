@@ -76,6 +76,10 @@ discriminating contributions and exclude their authors.
    The build checks the installation guide, rejects stale notes, a changed
    certificate or a reused code, and smoke tests the unpacked CMS and web
    assets on a temporary loopback port.
+   The host package remaps Rust paths for the source, home and Cargo
+   directories, checks the binary for those paths and records neutral
+   archive owners and the commit timestamp. Only the release APK and its
+   accompanying notes and checksums are intended for public download.
    The direct-install APK omits the optional encrypted
    [Play Console dependency report](https://developer.android.com/build/dependencies#dependency-info)
    because its bytes changed between builds of identical sources. Runtime

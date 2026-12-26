@@ -41,7 +41,7 @@ src="$work/signox-$version"
 # assets and pre-existing target directories cannot enter the package.
 # Gradle reads the original signing file without copying secrets into src.
 echo "Building Signox $version from $commit"
-(cd "$src" && CARGO_TARGET_DIR="$src/target" cargo build --locked --release -j "${CARGO_BUILD_JOBS:-2}") >"$work/rust.log" 2>&1 &
+(cd "$src" && python3 scripts/release_host.py build) >"$work/rust.log" 2>&1 &
 rust=$!
 (cd "$src/web" && npm ci --no-audit --no-fund && npm run build) >"$work/web.log" 2>&1 &
 web=$!
@@ -110,7 +110,7 @@ Open http://127.0.0.1:8080 and enter the setup code printed in the terminal.
 The data directory holds the database and media. Back it up before updating.
 See docs/installation.md in the source archive for networking and TLS.
 END
-COPYFILE_DISABLE=1 tar -czf "$work/files/$cms.tar.gz" -C "$work" "$cms"
+python3 "$src/scripts/release_host.py" archive "$work/$cms" "$work/files/$cms.tar.gz" "$(git show -s --format=%ct "$commit")"
 # Exercise the exact CMS archive and the dashboard it contains. The smoke
 # test chooses a disposable data directory. Ignore deployment variables from
 # the caller and use a temporary loopback port.
