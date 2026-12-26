@@ -372,6 +372,13 @@ two forced restarts, a deliberate crash and a reboot. Android can delay or
 block automatic recovery. Frame samples report their rate and can miss brief
 interruptions between samples.
 
+Use `--shots <private-directory>` to save screen captures. They can contain a
+pairing code, server address or other private information. On a timeout,
+the test checks whether Android has a foreground “not responding” dialog.
+It reports a fixed description without the window title and leaves the
+dialog in place. A dialog covering the player still fails the screen check.
+Resolve the device problem and repeat the same test before using the results.
+
 On macOS, make a 4K version of the orange test image with
 `swift testdata/make-media.swift poster4k.png 230,170,30 3840x2160` in a
 scratch checkout. Pass `--large-image poster4k.png` to exercise the larger

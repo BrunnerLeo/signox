@@ -7,6 +7,11 @@ stays compatible with players that are already installed.
 
 - Protect cached playback across failed reads, interrupted upgrades and fatal
   clips. Retain the pairing code through temporary network failures.
+- Wait for a usable video surface at startup and preserve the playback
+  position when rotating the display. Retry when a surface never arrives.
+- Keep saved positions and crash reports with their original pairing.
+  Remove exception messages from crash reports and let operators retry
+  a disconnect if the device cannot update its stored credentials.
 - Validate media structure and archives, recover interrupted restores and
   limit backup rotation to verified snapshots.
 - Batch the wall's schedule previews, preserve concurrent schedule edits,
