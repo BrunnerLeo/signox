@@ -134,7 +134,7 @@ pub fn restore(dir: &Path, backup: &Path, replace: bool) -> Outcome<usize> {
     fs::create_dir(&next).map_err(at(&next))?;
     let db = next.join("signox.db");
     fs::copy(&source, &db).map_err(at(&source))?;
-    let count = process_files(backup, Some(&next))?;
+    let count = process_files(backup, Some(&next), false)?;
     drop(Db::open(&db)?);
     Connection::open(&db)
         .and_then(|c| c.execute_batch("DELETE FROM sessions; DELETE FROM pairings;"))

@@ -74,17 +74,24 @@ impl App {
         let dir = &config.data_dir;
         let tmp = dir.join("tmp");
         crate::backup::recover(dir)?;
+        // A folder may be a link to a larger disk, but two of them must never be
+        // the same: clearing old uploads would then delete the library.
+        let mut folders = Vec::new();
         for sub in [
             tmp.clone(),
             dir.join("media"),
             dir.join("thumbs"),
             dir.join("app"),
         ] {
-            if sub.is_symlink() {
-                return Err(format!("{} must be a directory, not a link", sub.display()));
-            }
             fs::create_dir_all(&sub)
                 .map_err(|e| format!("cannot create {}: {e}", sub.display()))?;
+            let real = sub
+                .canonicalize()
+                .map_err(|e| format!("cannot use {}: {e}", sub.display()))?;
+            if folders.contains(&real) {
+                return Err(format!("{} needs a directory of its own", sub.display()));
+            }
+            folders.push(real);
         }
         // Only unfinished uploads have these random names. Never recursively
         // clear a directory that may contain other files.

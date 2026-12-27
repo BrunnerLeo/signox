@@ -147,10 +147,32 @@ fn contents(db: &Path) -> Outcome<Vec<Asset>> {
 
 /// Check the archived database, media and player APK without restoring.
 pub fn verify(backup: &Path) -> Outcome<usize> {
-    process_files(backup, None)
+    process_files(backup, None, false)
 }
 
-fn process_files(from: &Path, target: Option<&Path>) -> Outcome<usize> {
+/// A preview is only a convenience, so a lost or damaged one never decides
+/// whether the content itself can be saved or restored.
+fn thumbnail(path: &Path) -> Option<Vec<u8>> {
+    let size = regular_file(path).ok()?;
+    if size > crate::media::MAX_THUMB_BYTES as u64 {
+        return None;
+    }
+    fs::read(path)
+        .ok()
+        .filter(|data| crate::media::valid_thumbnail(data))
+}
+
+/// `live` is the data directory of this installation, whose folders may be
+/// links to another disk. In an archive a link could lead anywhere.
+fn process_files(from: &Path, target: Option<&Path>, live: bool) -> Outcome<usize> {
+    let folder = |name: &str| {
+        let path = from.join(name);
+        if live {
+            path.canonicalize().unwrap_or(path)
+        } else {
+            path
+        }
+    };
     let db = target.unwrap_or(from).join("signox.db");
     if let Some(to) = target {
         for sub in ["media", "thumbs"] {
@@ -159,8 +181,9 @@ fn process_files(from: &Path, target: Option<&Path>) -> Outcome<usize> {
         }
     }
     let list = contents(&db)?;
+    let mut without_thumb = Vec::new();
     for item in &list {
-        let source = from.join("media").join(&item.hash);
+        let source = folder("media").join(&item.hash);
         if copy_hashed(
             &source,
             target.map(|p| p.join("media").join(&item.hash)),
@@ -171,15 +194,10 @@ fn process_files(from: &Path, target: Option<&Path>) -> Outcome<usize> {
         }
         if item.has_thumb {
             let thumb = format!("{}.jpg", item.id);
-            let source = from.join("thumbs").join(&thumb);
-            let size = regular_file(&source)?;
-            if size > crate::media::MAX_THUMB_BYTES as u64 {
-                return Err(format!("{} is too large", source.display()));
-            }
-            let bytes = fs::read(&source).map_err(at(&source))?;
-            if !crate::media::valid_thumbnail(&bytes) {
-                return Err(format!("{} is damaged", source.display()));
-            }
+            let Some(bytes) = thumbnail(&folder("thumbs").join(&thumb)) else {
+                without_thumb.push(item.id);
+                continue;
+            };
             if let Some(to) = target {
                 let path = to.join("thumbs").join(&thumb);
                 fs::write(&path, bytes).map_err(at(&path))?;
@@ -187,13 +205,25 @@ fn process_files(from: &Path, target: Option<&Path>) -> Outcome<usize> {
             }
         }
     }
+    if target.is_some() && !without_thumb.is_empty() {
+        // The copy must not promise previews that it does not contain.
+        Connection::open(&db)
+            .and_then(|mut c| {
+                let tx = c.transaction()?;
+                for id in &without_thumb {
+                    tx.execute("UPDATE media SET has_thumb = 0 WHERE id = ?1", [id])?;
+                }
+                tx.commit()
+            })
+            .map_err(at(&db))?;
+    }
     if let Some(app) = player_app(&db)? {
         let name = format!("{}.apk", app.sha256);
         let dir = target.map(|p| p.join("app"));
         if let Some(dir) = &dir {
             fs::create_dir_all(dir).map_err(at(dir))?;
         }
-        let source = from.join("app").join(&name);
+        let source = folder("app").join(&name);
         if copy_hashed(&source, dir.map(|p| p.join(&name)), app.size)? != app.sha256 {
             return Err(format!("{} is damaged", source.display()));
         }
@@ -243,10 +273,7 @@ fn withdrawn(data: &Path, copy: &Path) -> Outcome<bool> {
         Connection::open_with_flags(&live, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(at(&live))?;
     for asset in contents(copy)? {
         let media = data.join("media").join(&asset.hash);
-        let thumb = data.join("thumbs").join(format!("{}.jpg", asset.id));
-        if media.try_exists().map_err(at(&media))?
-            && (!asset.has_thumb || thumb.try_exists().map_err(at(&thumb))?)
-        {
+        if media.try_exists().map_err(at(&media))? {
             continue;
         }
         let referenced: bool = conn
@@ -304,7 +331,7 @@ fn snapshot_with(
             .map_err(at(&copy))?;
 
         after_vacuum();
-        match process_files(data_dir, Some(&partial.0)) {
+        match process_files(data_dir, Some(&partial.0), true) {
             Ok(count) => break (partial, copy, count),
             Err(err) if !withdrawn(data_dir, &copy).unwrap_or(false) => return Err(err),
             Err(_) if retried => {

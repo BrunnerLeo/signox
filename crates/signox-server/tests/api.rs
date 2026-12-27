@@ -2729,16 +2729,88 @@ async fn incomplete_or_redirected_backups_do_not_pass_verification() {
     std::fs::write(file, fixture("poster.png")).unwrap();
     db.execute("UPDATE media SET size = size + 1", []).unwrap();
     assert!(backup::verify(&saved).is_err());
-    db.execute("UPDATE media SET size = size - 1, has_thumb = 1", [])
-        .unwrap();
-    assert!(backup::verify(&saved).is_err());
-    db.execute("UPDATE media SET has_thumb = 0", []).unwrap();
+    db.execute("UPDATE media SET size = size - 1", []).unwrap();
     backup::verify(&saved).unwrap();
     db.execute("DROP TABLE activity", []).unwrap();
     assert!(backup::verify(&saved).is_err());
     let fresh = TempDir::new().unwrap();
     assert!(backup::restore(fresh.path(), &saved, false).is_err());
     assert!(!fresh.path().join("signox.db").exists());
+}
+
+#[tokio::test]
+async fn a_lost_or_damaged_preview_does_not_prevent_backup_or_restore() {
+    let cms = Cms::new().await;
+    let id = cms.media("poster.jpg").await;
+    let path = format!("/api/media/{id}/thumbnail");
+    let request = cms.request("PUT", &path).body(fixture("poster.jpg").into());
+    send(&cms.router, request.unwrap()).await.expect(204);
+    let data = &cms.app.config.data_dir;
+    let previews = |db: &Path| -> i64 {
+        rusqlite::Connection::open(db.join("signox.db"))
+            .unwrap()
+            .query_row("SELECT SUM(has_thumb) FROM media", [], |r| r.get(0))
+            .unwrap()
+    };
+    let intact = cms.dir.path().join("intact");
+    backup::create(data, &intact).unwrap();
+    assert_eq!(previews(&intact), 1);
+
+    // A power cut can leave an empty file behind.
+    let live = data.join(format!("thumbs/{id}.jpg"));
+    std::fs::write(&live, []).unwrap();
+    for name in ["empty", "missing"] {
+        let saved = cms.dir.path().join(name);
+        assert_eq!(backup::create(data, &saved).unwrap(), 1);
+        assert_eq!(backup::verify(&saved).unwrap(), 1);
+        assert_eq!(previews(&saved), 0);
+        let _ = std::fs::remove_file(&live);
+    }
+
+    // An older archive that lacks the preview still has all of its content.
+    std::fs::remove_file(intact.join(format!("thumbs/{id}.jpg"))).unwrap();
+    assert_eq!(backup::verify(&intact).unwrap(), 1);
+    let fresh = TempDir::new().unwrap();
+    assert_eq!(backup::restore(fresh.path(), &intact, false).unwrap(), 1);
+    assert_eq!(previews(fresh.path()), 0);
+}
+
+#[tokio::test]
+async fn media_on_a_linked_disk_can_be_served_and_backed_up() {
+    let cms = Cms::new().await;
+    cms.media("poster.png").await;
+    let base = TempDir::new().unwrap();
+    let saved = base.path().join("archive");
+    backup::create(&cms.app.config.data_dir, &saved).unwrap();
+    let config = config(base.path());
+    let data = config.data_dir.clone();
+    backup::restore(&data, &saved, false).unwrap();
+    let disk = base.path().join("disk");
+    std::fs::rename(data.join("media"), &disk).unwrap();
+    std::os::unix::fs::symlink(&disk, data.join("media")).unwrap();
+    drop(App::open(config).unwrap());
+    let copy = base.path().join("copy");
+    assert_eq!(backup::create(&data, &copy).unwrap(), 1);
+    assert_eq!(backup::verify(&copy).unwrap(), 1);
+    assert!(!copy.join("media").is_symlink());
+
+    // An archive with a redirected folder is still refused.
+    std::fs::remove_dir_all(copy.join("media")).unwrap();
+    std::os::unix::fs::symlink(&disk, copy.join("media")).unwrap();
+    assert!(backup::verify(&copy).is_err());
+}
+
+#[test]
+fn startup_refuses_to_clear_uploads_inside_the_library() {
+    let dir = TempDir::new().unwrap();
+    let config = config(dir.path());
+    let media = config.data_dir.join("media");
+    std::fs::create_dir_all(&media).unwrap();
+    let file = media.join("a".repeat(64));
+    std::fs::write(&file, "content").unwrap();
+    std::os::unix::fs::symlink(&media, config.data_dir.join("tmp")).unwrap();
+    assert!(App::open(config).is_err());
+    assert!(file.exists());
 }
 
 #[test]
