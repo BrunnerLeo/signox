@@ -257,7 +257,8 @@ You can also build it with your own signing key.
 To check a download, save that release's APK,
 `RELEASE_NOTES.md` and `SHA256SUMS` in the same folder and run
 `shasum -a 256 -c SHA256SUMS` or `sha256sum -c SHA256SUMS`.
-Compare the signing certificate fingerprint in the corresponding release notes.
+Compare the signing certificate fingerprint in the
+[release notes](release-0.2.1.md).
 
 ### Build your own APK
 
