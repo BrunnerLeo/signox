@@ -18,10 +18,10 @@ displays by default or by schedule. No cloud service is involved.
 
 The pictures show demo content.
 
-## Signox 0.2.0 · Published release
+## Signox 0.2.1 · Published release
 
-[Download the signed Android APK](https://github.com/BrunnerLeo/signox/releases/download/v0.2.0/signox-player-0.2.0-release.apk)
-· [Release notes and checksums](https://github.com/BrunnerLeo/signox/releases/tag/v0.2.0)
+[Download the signed Android APK](https://github.com/BrunnerLeo/signox/releases/download/v0.2.1/signox-player-0.2.1-release.apk)
+· [Release notes and checksums](https://github.com/BrunnerLeo/signox/releases/tag/v0.2.1)
 
 Try a player update on one display before offering it to the whole fleet.
 Give each administrator a separate login, review recent changes and find
@@ -29,9 +29,9 @@ unused media. Both Docker builds ran in Linux CI. Playback and upgrades ran
 on the Android TV 14 emulator. Check hardware decoding and automatic startup
 on your own displays before rolling out.
 
-The source on this branch builds the [0.2.1 candidate](docs/release-0.2.1.md).
-See the [review findings and test results](docs/review-0.2.1.md) and
-[installation instructions](docs/installation.md#player) for this checkout.
+See [what changed in 0.2.1](docs/release-0.2.1.md), the
+[review findings and test results](docs/review-0.2.1.md) and the
+[installation instructions](docs/installation.md#player).
 
 ## Quick start
 

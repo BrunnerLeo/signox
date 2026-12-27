@@ -3,7 +3,7 @@
 This project follows [Semantic Versioning](https://semver.org). The device API
 stays compatible with players that are already installed.
 
-## [0.2.1](docs/release-0.2.1.md) – Unreleased
+## [0.2.1](docs/release-0.2.1.md) – 2026-12-27
 
 - Protect cached playback across failed reads, interrupted upgrades and fatal
   clips. Retain the pairing code through temporary network failures.

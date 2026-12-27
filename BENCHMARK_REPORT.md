@@ -2,10 +2,10 @@
 
 ## 0.2.1 candidate
 
-**Build 4 · Signed locally · [Candidate notes and SHA-256](docs/release-0.2.1.md)**
+**Build 4 · [Release notes and SHA-256](docs/release-0.2.1.md)**
 
-The latest published release remains [0.2.0](https://github.com/BrunnerLeo/signox/releases/tag/v0.2.0).
-The candidate uses the same signing certificate and database schema.
+Version 0.2.1 was [published](https://github.com/BrunnerLeo/signox/releases/tag/v0.2.1) on 27 December 2026.
+It uses the same signing certificate and database schema.
 The primary review and verification ran from 11:56 to 18:18 UTC on
 26 December 2026. The additional Android 15 playback run finished at
 19:42 UTC. Elapsed time includes parallel jobs and waits for the test

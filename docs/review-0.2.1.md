@@ -1,10 +1,9 @@
 # Signox 0.2.1 review and verification
 
-**26 December 2026 · Build 4 · Signed candidate**
+**26 December 2026 · Build 4 · Published 27 December 2026**
 
-The [published release](https://github.com/BrunnerLeo/signox/releases/tag/v0.2.0)
-remains 0.2.0. The [candidate notes](release-0.2.1.md) list the new APK
-digest, its signing certificate and the upgrade procedure. The CMS uses the
+Version 0.2.1 is the [published release](https://github.com/BrunnerLeo/signox/releases/tag/v0.2.1).
+The [release notes](release-0.2.1.md) list the APK digest, its signing certificate and the upgrade procedure. The CMS uses the
 same database schema as 0.2.0. An existing player can stay paired while
 the server is upgraded.
 

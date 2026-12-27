@@ -250,12 +250,10 @@ SIGNOX_DATA_DIR=/var/lib/signox target/release/signox-server
 
 ### Get the APK
 
-The player runs on Android 8 or later. This checkout builds the
-[0.2.1 candidate](release-0.2.1.md). Use the signed APK from the matching
-package or build it with your own signing key.
-
-The [published 0.2.0 release](https://github.com/BrunnerLeo/signox/releases/tag/v0.2.0)
-has a [signed 0.2.0 APK](https://github.com/BrunnerLeo/signox/releases/download/v0.2.0/signox-player-0.2.0-release.apk).
+The player runs on Android 8 or later. The
+[published 0.2.1 release](https://github.com/BrunnerLeo/signox/releases/tag/v0.2.1)
+has a [signed 0.2.1 APK](https://github.com/BrunnerLeo/signox/releases/download/v0.2.1/signox-player-0.2.1-release.apk).
+You can also build it with your own signing key.
 To check a download, save that release's APK,
 `RELEASE_NOTES.md` and `SHA256SUMS` in the same folder and run
 `shasum -a 256 -c SHA256SUMS` or `sha256sum -c SHA256SUMS`.
@@ -288,7 +286,7 @@ passwords if you distribute your own builds.
 
 ### Install and pair
 
-For the packaged 0.2.1 candidate, run this from the directory with the APK.
+For the published 0.2.1 APK, run this from the directory with the download.
 
 ```sh
 adb install -r signox-player-0.2.1-release.apk
