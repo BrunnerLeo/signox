@@ -177,7 +177,7 @@ the HTTPS and IPv6 checks passed.
 
 The device results above belong to the previous APK
 (`ba684445…`). The current APK ran on [Android TV 14](verification/0.2.1/android-34-tv-final.txt),
-including the upgrade from the published 0.2.0. One of 52 checks failed: the
+including the upgrade from the published 0.2.0. One of 56 checks failed: the
 poster was not the first clip seen after an offline start. The host was busy
 and a capture took about as long as the poster was shown. With a longer poster
 it came first in 8 of 8 starts. The other Android versions were not repeated.
