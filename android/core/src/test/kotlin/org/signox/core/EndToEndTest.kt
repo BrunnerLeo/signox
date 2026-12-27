@@ -425,6 +425,25 @@ class LimitsTest : EndToEnd() {
     }
 
     @Test
+    fun `an unreadable cached file does not hold up new content`() {
+        val red = cms.upload(fixture("red-2s.mp4"))
+        val loop = cms.playlist("Loop", red)
+        cms.default(loop)
+        val first = player()
+        first.pairWith(cms)
+        await("content") { first.playing().isNotEmpty() }
+        val cached = first.store.file(first.agent.active!!.media.values.single())
+        first.close()
+        // The next process has not verified this file yet.
+        assertTrue(cached.setReadable(false))
+        cms.change(loop, "Loop", red, cms.upload(fixture("poster.png")))
+        val second = player()
+        second.agent.start()
+        await("the new playlist") { second.playing() == listOf("red-2s.mp4", "poster.png") }
+        assertArrayEquals(fixture("red-2s.mp4").readBytes(), cached.readBytes())
+    }
+
+    @Test
     fun `a late verification cannot send the previous display's playback event`() {
         cms.default(cms.playlist("Loop", cms.upload(fixture("red-2s.mp4"))))
         val player = player()
@@ -674,6 +693,15 @@ class TlsTest {
             val error = runCatching { CmsClient(cms.url).check() }.exceptionOrNull()!!
             val fingerprint = error.untrustedCertificate()!!.fingerprint
             assertEquals(95, fingerprint.length)
+            try {
+                for ((year, reason) in listOf("2015" to "not valid yet", "2050" to "expired")) {
+                    CertificatePin.clock = { java.util.Date.from(Instant.parse("$year-01-01T00:00:00Z")) }
+                    val wrongDate = runCatching { CmsClient(cms.url, fingerprint).check() }.exceptionOrNull()!!
+                    assertTrue(wrongDate.explanation(), reason in wrongDate.explanation() && "date and time" in wrongDate.explanation())
+                }
+            } finally {
+                CertificatePin.clock = { java.util.Date() }
+            }
             CmsClient(cms.url, fingerprint).check()
             val other = fingerprint.replaceRange(0, 2, if (fingerprint.startsWith("00")) "11" else "00")
             assertTrue(runCatching { CmsClient(cms.url, other).check() }.exceptionOrNull()!!.untrustedCertificate() != null)

@@ -328,7 +328,7 @@ class Agent(
                     revoked(session, connection)
                     continue
                 }
-                val message = e.message ?: e.javaClass.simpleName
+                val message = e.explanation()
                 if (connection.token == null) {
                     session.set(Phase.Pairing(state.connection?.pairing?.code, message))
                 } else {

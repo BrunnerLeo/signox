@@ -21,6 +21,8 @@ internal class CrashRecovery(private val context: Context) {
     private val marker = File(context.noBackupFilesDir, "crash.txt")
     private val prefs = context.getSharedPreferences("crashes", Context.MODE_PRIVATE)
     private val recent = mutableMapOf<String, Long>()
+    /** Files that were on the screen again at a second crash within the time. */
+    private val again = mutableSetOf<String>()
     @Volatile private var current: String? = null
 
     fun playing(media: Media?) {
@@ -56,12 +58,13 @@ internal class CrashRecovery(private val context: Context) {
         previous.forEach { (hash, at) ->
             if (at is Long && hash in valid && now - at in 0 until RETRY_MS) recent[hash] = at
         }
+        prefs.getStringSet(AGAIN, null)?.filterTo(again) { it in recent }
         if (marker.exists()) {
             val lines = runCatching { marker.readLines() }.getOrDefault(emptyList())
             marker.delete()
             val at = lines.firstOrNull()?.toLongOrNull() ?: return
             val hash = lines.getOrNull(2)
-            if (hash != null && hash in valid && now - at in 0 until RETRY_MS) recent[hash] = at
+            if (hash != null && hash in valid && now - at in 0 until RETRY_MS) crashed(hash, at)
             // Older markers contain an unfiltered exception on line two.
             val detail = if (lines.getOrNull(1) == "v2") lines.getOrNull(3) else null
             val message = detail?.let { "The app restarted after $it." } ?: "The app restarted after an error."
@@ -75,22 +78,29 @@ internal class CrashRecovery(private val context: Context) {
                 val id = exit.processStateSummary?.decodeToString()?.toLongOrNull()
                 val hash = id?.let { active[it]?.sha256 }
                 if (hash != null && recent[hash] != exit.timestamp) {
-                    recent[hash] = exit.timestamp
+                    crashed(hash, exit.timestamp)
                     agent.event("crash", "The app restarted after a native crash while playing media $id.", exit.timestamp)
                 }
             }
         }
-        if (recent != previous) {
+        if (recent != previous - AGAIN) {
             val save = prefs.edit().clear()
             recent.forEach { (hash, at) -> save.putLong(hash, at) }
-            save.apply()
+            save.putStringSet(AGAIN, again.toSet()).apply()
         }
+    }
+
+    private fun crashed(hash: String, at: Long) {
+        if (recent.put(hash, at) != null) again += hash
     }
 
     fun skipped(now: Long): Set<String> {
         recent.entries.removeAll { now - it.value !in 0 until RETRY_MS }
         return recent.keys
     }
+
+    /** The part of [skipped] that stays hidden even if nothing else can play. */
+    fun repeated(now: Long): Set<String> = skipped(now) intersect again
 
     /** Android 15+ requires creator opt-in. The grant belongs exclusively to
      * this immutable one-shot alarm targeting our own activity. Android still
@@ -113,6 +123,7 @@ internal class CrashRecovery(private val context: Context) {
     }
 
     private companion object {
+        const val AGAIN = "again"
         const val RETRY_MS = 10 * 60_000L
     }
 }

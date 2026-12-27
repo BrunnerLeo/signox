@@ -39,6 +39,7 @@ import org.signox.core.Phase
 import org.signox.core.PlaybackState
 import org.signox.core.Position
 import org.signox.core.Selection
+import org.signox.core.explanation
 import org.signox.core.select
 import org.signox.core.untrustedCertificate
 
@@ -157,8 +158,12 @@ class MainActivity : Activity() {
             failures.clear()
             failuresSince = uptime
         }
-        val skipped = failures.filterValues { it >= MAX_FAILURES }.keys + app.recovery.skipped(now)
-        val next = manifest?.select(now, app.store, skipped)
+        val failed = failures.filterValues { it >= MAX_FAILURES }.keys
+        val next = manifest?.select(now, app.store, failed + app.recovery.skipped(now)).let {
+            // One crash proves little about the clip that was on the screen.
+            // Trying it again is better than showing nothing.
+            if (it?.clips?.isEmpty() == true) manifest?.select(now, app.store, failed + app.recovery.repeated(now)) else it
+        }
         if (manifest != null) {
             playback.setRotation(manifest.rotation)
             playback.setVolume(manifest.volume)
@@ -336,7 +341,7 @@ class MainActivity : Activity() {
         when {
             error == null -> update()
             unknown != null -> askToTrust(server, unknown.fingerprint)
-            else -> address.error = getString(R.string.connect_failed, server, error.message ?: error.javaClass.simpleName)
+            else -> address.error = getString(R.string.connect_failed, server, error.explanation())
         }
     }
 

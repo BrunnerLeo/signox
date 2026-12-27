@@ -39,7 +39,7 @@ class MediaStore(
     fun has(media: Media): Boolean = file(media).let { it.isFile && it.length() == media.size && media.size > 0 }
 
     fun missing(manifest: Manifest): List<Media> =
-        manifest.media.values.filterNot(::has).distinctBy { it.sha256 }
+        manifest.media.values.filter { !has(it) || unreadable(it) }.distinctBy { it.sha256 }
 
     fun remainingBytes(media: Media): Long =
         media.size - partial(media).length().coerceAtMost(media.size)
@@ -48,17 +48,29 @@ class MediaStore(
     // versions of a file can have exactly the same timestamp and length.
     private class Check(@Volatile var verifiedAt: Long = 0)
     private val checked = ConcurrentHashMap<String, Check>()
+    // Consecutive read errors per file. The old copy stays in place until a
+    // replacement has arrived in full and been verified.
+    private val readErrors = ConcurrentHashMap<String, Int>()
+    private fun unreadable(media: Media) = (readErrors[media.sha256] ?: 0) >= MAX_READ_ERRORS
     // At most one writer owns a .part file. Never hold the publication lock
     // (this) while waiting for the network. A disconnect can cancel this
     // transfer immediately without allowing a second writer to reuse its path.
     private val writer = Any()
     @Volatile private var incoming: String? = null
 
+    /** False if the file has to be fetched. A read error can be temporary, so
+     * the first ones are thrown and only a lasting one asks for a new copy. */
     fun checkCached(media: Media): Boolean {
-        if (!has(media)) return false
+        if (!has(media) || unreadable(media)) return false
         val modified = file(media).lastModified()
         if (modified > 0 && checked[media.sha256]?.verifiedAt == modified) return true
-        return verify(media)
+        return try {
+            verify(media).also { readErrors.remove(media.sha256) }
+        } catch (e: IOException) {
+            readErrors[media.sha256] = (readErrors[media.sha256] ?: 0) + 1
+            if (!unreadable(media)) throw e
+            false
+        }
     }
 
     fun usedBytes(): Long = dir.listFiles().orEmpty().sumOf(File::length)
@@ -89,6 +101,8 @@ class MediaStore(
         val part = partial(media)
         if (part.length() > media.size) part.delete()
         val needed = media.size - part.length()
+        // Without room for both, a copy that cannot be read has no value.
+        if (needed > availableBytes() && unreadable(media)) file(media).delete()
         if (needed > availableBytes()) throw StorageFullException(needed, availableBytes())
 
         val digest = MessageDigest.getInstance("SHA-256")
@@ -112,6 +126,7 @@ class MediaStore(
             requireCurrent(media)
             if (!part.renameTo(file(media))) throw IOException("Cannot store ${media.name}")
             checked[media.sha256] = Check(file(media).lastModified())
+            readErrors.remove(media.sha256)
         }
     }
 
@@ -185,6 +200,7 @@ class MediaStore(
         val names = keep.mapTo(HashSet()) { it.sha256 }
         if (incoming !in names) incoming = null
         checked.keys.retainAll(names)
+        readErrors.keys.retainAll(names)
         for (file in dir.listFiles().orEmpty()) {
             if (file.name.removeSuffix(PARTIAL) !in names) file.delete()
         }
@@ -192,6 +208,7 @@ class MediaStore(
 
     private companion object {
         const val PARTIAL = ".part"
+        const val MAX_READ_ERRORS = 3
         const val BUFFER = 128 * 1024
 
         fun MessageDigest.update(file: File, length: Long, open: (File) -> InputStream = File::inputStream) {

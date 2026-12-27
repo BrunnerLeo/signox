@@ -118,6 +118,19 @@ class StoresTest {
     }
 
     @Test
+    fun `a lasting read error fetches a new copy and keeps the old one until then`() {
+        store.file(media).writeBytes(data)
+        assertTrue(store.file(media).setReadable(false))
+        repeat(2) { assertThrows(IOException::class.java) { store.checkCached(media) } }
+        assertFalse(store.checkCached(media))
+        assertThrows(IOException::class.java) { store.download(media) { _, _ -> throw IOException("offline") } }
+        assertTrue(store.has(media))
+        store.download(media, source(data))
+        assertTrue(store.checkCached(media))
+        assertArrayEquals(data, store.file(media).readBytes())
+    }
+
+    @Test
     fun `forgetting content during a download leaves no file behind`() {
         val entered = CountDownLatch(1)
         val resume = CountDownLatch(1)

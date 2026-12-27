@@ -291,6 +291,31 @@ class MainActivityTest {
     }
 
     @Test
+    fun `one crash does not blank a display with a single clip but a second one does`() {
+        store("poster.png")
+        val file = app.agent.active!!.media.getValue(1)
+        fun crash() {
+            app.recovery.playing(file)
+            app.recovery.record(IllegalStateException("unrelated"))
+            app.onCreate()
+        }
+        crash()
+        launch()
+        assertEquals(listOf("poster.png"), app.agent.inUse.map { it.name })
+        await("the image stays on the screen") { visible(R.id.image) }
+        controller.pause().stop().destroy()
+        crash()
+        launch()
+        assertTrue(app.agent.inUse.isEmpty())
+        assertTrue(visible(R.id.message))
+        // A restart without another crash must not forget the second one.
+        app.onCreate()
+        val now = System.currentTimeMillis()
+        assertEquals(setOf(file.sha256), app.recovery.repeated(now))
+        assertTrue(app.recovery.repeated(now + 600_000).isEmpty())
+    }
+
+    @Test
     fun `a stale crash marker does not suppress working files`() {
         store("poster.png")
         val hash = app.agent.active!!.media.getValue(1).sha256

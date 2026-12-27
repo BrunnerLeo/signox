@@ -4,7 +4,10 @@ import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.cert.Certificate
 import java.security.cert.CertificateException
+import java.security.cert.CertificateExpiredException
+import java.security.cert.CertificateNotYetValidException
 import java.security.cert.X509Certificate
+import java.util.Date
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLContext
 import javax.net.ssl.TrustManagerFactory
@@ -12,6 +15,14 @@ import javax.net.ssl.X509TrustManager
 
 /** The certificate is not trusted; [fingerprint] lets a person decide. */
 class UntrustedCertificateException(val fingerprint: String, cause: Throwable) : CertificateException(cause)
+
+/** The confirmed certificate is outside its dates, or this device's clock is wrong. */
+class CertificateDateException(message: String, cause: Throwable) : CertificateException(message, cause)
+
+/** What to tell a person, without the wrapping of the TLS stack. */
+fun Throwable.explanation(): String =
+    generateSequence(this) { it.cause }.take(10).filterIsInstance<CertificateDateException>().firstOrNull()?.message
+        ?: message ?: javaClass.simpleName
 
 /** Finds the reason inside the exceptions that the TLS stack wraps around it. */
 fun Throwable.untrustedCertificate(): UntrustedCertificateException? =
@@ -49,7 +60,13 @@ internal class CertificatePin private constructor(private val pin: String?) {
                 if (!matches(leaf)) {
                     throw UntrustedCertificateException(fingerprint(leaf), CertificateException("The certificate changed"))
                 }
-                leaf.checkValidity()
+                try {
+                    leaf.checkValidity(clock())
+                } catch (e: CertificateNotYetValidException) {
+                    throw CertificateDateException("The server's certificate is not valid yet. Check the date and time of this device.", e)
+                } catch (e: CertificateExpiredException) {
+                    throw CertificateDateException("The server's certificate has expired. Renew it, or correct the date and time of this device.", e)
+                }
                 return
             }
             try {
@@ -69,6 +86,9 @@ internal class CertificatePin private constructor(private val pin: String?) {
         // The player talks to one CMS. Keep session resumption available for
         // its retries, without accumulating trust settings for old servers.
         private var current = CertificatePin(null)
+
+        /** Replaced by tests. */
+        internal var clock: () -> Date = ::Date
 
         @Synchronized
         fun forPin(pin: String?): CertificatePin {
