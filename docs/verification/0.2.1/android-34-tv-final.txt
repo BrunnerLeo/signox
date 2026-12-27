@@ -1,0 +1,64 @@
+Device: sdk_google_atv64_arm64 with Android 14
+the app asks for the server                           ok  (3.6 s)
+a pairing code appears                                ok  (2.1 s)
+no keyboard covers the code                           ok
+a video is on the screen                              ok  (2.3 s)
+only the test display is targeted                     ok
+the display installs the app that the CMS offers      ok  (5.5 s)
+promoting the pilot keeps the verified APK            ok
+the installed version is newer                        ok  (3 -> 4)
+questions that Android asked on the screen            ok  (none)
+the upgraded player starts offline                    ok  (1.5 s)
+both cached videos survive the upgrade offline        ok  (blue red blue red blue, 0 black of 20 samples at 1.62 samples/s)
+both videos repeat in order                           ok  (blue red blue red blue red blue red)
+no black frames in sampled video transitions          ok  (0 black of 32 samples at 1.97 samples/s)
+the CMS shows the display playing                     ok  (0.0 s)
+the installed player reports the tested APK hash      ok  (0.0 s)
+  APK SHA-256: 847ff033040f76cdb030da1f8f3ea4193cf2a5d96340ed7841d94c242f1fd4a2
+an image is on the screen                             ok  (3.2 s)
+videos and an image alternate                         ok  (poster blue red poster blue red poster)
+no black frames in sampled image transitions          ok  (0 black of 25 samples at 1.56 samples/s)
+the poster-first playlist is cached                   ok  (2.1 s)
+the mixed playlist starts offline                     ok  (3.7 s)
+the poster is the first visible clip                  FAILED  (blue)
+both videos follow the poster offline                 ok  (blue poster red blue, 0 black of 9 samples at 0.96 samples/s)
+a schedule takes over                                 ok  (18.5 s)
+the default playlist returns                          ok  (1.6 s)
+the picture is turned                                 ok  (5.5 s)
+the turned video starts offline                       ok  (4.1 s)
+the turned video loops offline                        ok  (0 black of 3 samples at 0.47 samples/s)
+video stays visible at 90 degrees                     ok  (0 black of 2 samples at 0.49 samples/s)
+the picture is straight again                         ok  (2.7 s)
+video stays visible at 0 degrees                      ok  (0 black of 2 samples at 0.44 samples/s)
+playback goes on past a broken video                  ok  (2.3 s)
+the CMS is told about the broken video                ok  (0.0 s)
+the new playlist plays                                ok  (3.2 s)
+the display is up to date                             ok  (0.0 s)
+the back key opens the menu                           ok  (5.6 s)
+the menu closes with the remote control               ok  (6.1 s)
+the scheduled video plays before disconnect           ok  (2.4 s)
+the schedule is still active offline                  ok
+scheduled playback lasts until the boundary           ok
+the default returns on time offline                   ok  (3.4 s)
+playback continues without the CMS                    ok  (red blue red blue red blue, 0 black of 24 samples at 1.93 samples/s)
+the app plays offline after restart 1                 ok  (1.5 s)
+both videos stay visible after restart 1              ok  (blue red blue, 0 black of 10 samples at 1.48 samples/s)
+the app plays offline after restart 2                 ok  (2.2 s)
+both videos stay visible after restart 2              ok  (blue red blue, 0 black of 4 samples at 0.50 samples/s)
+the app ends in a crash                               ok  (0.1 s)
+the app returns after a crash                         ok  (59.9 s)
+playback stays visible after the crash                ok  (blue, 0 black of 3 samples at 0.48 samples/s)
+the device restarts                                   ok  (10.7 s)
+Android is ready                                      ok  (36.4 s)
+the app starts by itself and plays offline            ok  (18.5 s)
+playback stays visible after reboot                   ok  (blue, 0 black of 4 samples at 0.51 samples/s)
+changes arrive when the CMS is back                   ok  (14.4 s)
+the crash is reported to the CMS                      ok  (0.0 s)
+no other crash happened                               ok  (1 reported)
+a revoked display shows a pairing code                ok  (2.4 s)
+1 checks failed.
+
+Follow-up for the failed check, same emulator and APK
+The host was busy and one screen capture took up to about 2 seconds, as long as
+the 2-second poster. The start was repeated with the poster shown for 10 seconds:
+the poster was the first visible clip in 8 of 8 offline starts.

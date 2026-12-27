@@ -13,6 +13,10 @@ machine. The primary report covered 133 commits. This update brings the
 repository to 136 commits, 67 in this review cycle. Use
 `git rev-list --count HEAD` at this revision.
 
+The figures below describe the candidate of 26 December. Five later fixes
+changed the player and the CMS. See the
+[follow-up](docs/review-0.2.1.md#follow-up-on-27-december) for their tests.
+
 ### What changed
 
 Signox runs as one Rust service with SQLite and a TypeScript dashboard.

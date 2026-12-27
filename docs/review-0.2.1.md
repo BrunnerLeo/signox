@@ -160,6 +160,28 @@ are private, and repeated runs preserve previous files.
 [All 11 tests](verification/0.2.1/device-checks.txt) for the updated tool
 passed under both normal and permissive file creation settings.
 
+## Follow-up on 27 December
+
+A further review found five problems, which are fixed in the current APK:
+
+- One lost preview picture stopped every backup, and also verify and restore.
+- A cached file that stayed unreadable held up all new content on a display.
+- The CMS did not start if a media folder was a link to another disk.
+- A single crash could leave a display with one clip dark for ten minutes.
+- A display with a confirmed certificate gave no usable reason when its clock
+  was wrong or the certificate had expired. It still refuses the connection.
+
+Rust passed 8 scheduling, 26 unit and 58 API tests. The player passed 48 JVM
+tests, 103 Robolectric cases and release lint. The 22 dashboard unit tests and
+the HTTPS and IPv6 checks passed.
+
+The device results above belong to the previous APK
+(`ba684445…`). The current APK ran on [Android TV 14](verification/0.2.1/android-34-tv-final.txt),
+including the upgrade from the published 0.2.0. One of 52 checks failed: the
+poster was not the first clip seen after an offline start. The host was busy
+and a capture took about as long as the poster was shown. With a longer poster
+it came first in 8 of 8 starts. The other Android versions were not repeated.
+
 ## Before deployment
 
 Clear browser caches on shared workstations when upgrading from 0.2.0.

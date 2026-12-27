@@ -191,7 +191,8 @@ minutes the player skips files that were on screen at a fatal crash, across
 process restarts. On API 30 and later it also uses Android's last process
 exit report to identify native decoder crashes when the OS recorded the
 media ID. This is best effort. A native crash can bypass the restart alarm,
-and an unrelated crash can temporarily skip a working clip.
+and an unrelated crash can temporarily skip a working clip. If nothing else
+could play, the clip is skipped only after a second crash.
 
 **Losing access.** The code `device_revoked` makes the player delete its
 content and credential and show a new pairing code. Other errors, including a

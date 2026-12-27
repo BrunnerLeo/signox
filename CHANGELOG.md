@@ -20,6 +20,10 @@ stays compatible with players that are already installed.
   Keep settings drafts while another form saves and let slow polls finish.
 - Recheck browser access to cached media and reject damaged file metadata.
   Prevent stale edits to playlists, groups, displays and settings.
+- Leave a lost preview picture out of a backup instead of failing. Accept
+  linked media folders. Replace a cached file that stays unreadable.
+- Keep the only clip of a display on screen after a first crash. Name a wrong
+  clock or an expired certificate when a confirmed server is refused.
 - Verify compatibility with original players, migrations and schedule
   transitions. Rebuild and check signed packages against release metadata.
 

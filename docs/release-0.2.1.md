@@ -7,7 +7,9 @@ It uses the same database schema as 0.2.0 and accepts existing paired players.
 
 - The player retains its pairing code through a failed poll. A crash while
   playing a file temporarily skips that file, so the remaining clips can run.
-  A storage read error pauses synchronization and preserves local media.
+  A display whose only clip was on screen keeps showing it after the first
+  crash. A storage read error preserves local media. If a file stays
+  unreadable, the player downloads a new copy and replaces it.
   Slow downloads and checksums run independently of recovery from failed
   clips. Players can retry a failed setup without restarting. Revocation
   stops playback even when storage cannot immediately save the pairing
@@ -39,7 +41,10 @@ It uses the same database schema as 0.2.0 and accepts existing paired players.
   shared computers after upgrading from 0.2.0.
 - Restore validates the archive and can recover an interrupted replacement.
   Backup retries once if content is removed during a copy. Rotation checks
-  new snapshots before removing older ones.
+  new snapshots before removing older ones. A lost or damaged preview
+  picture is left out and no longer stops a backup or restore.
+- The `media`, `thumbs`, `app` and `tmp` folders can be links to directories
+  on a larger disk. Keep `tmp` on the same file system as the others.
 - Release packaging builds an isolated copy of the selected commit and checks
   the signing certificate, version code and release notes. The native
   deployment test runs against the unpacked CMS and dashboard.
@@ -55,6 +60,7 @@ It uses the same database schema as 0.2.0 and accepts existing paired players.
    playback. Privately signed installations need their original signing key.
 4. Displays with a manually confirmed certificate require that exact, valid
    leaf certificate. Reconnect and verify the new fingerprint after renewal.
+   The display names an expired certificate or a wrong clock as the reason.
 
 ## Signed Android application
 
@@ -62,8 +68,8 @@ It uses the same database schema as 0.2.0 and accepts existing paired players.
 | --- | --- |
 | Package | `org.signox.player` |
 | Version | 0.2.1, version code **4** |
-| Size | 620,343 bytes |
-| APK SHA-256 | `ba68444545044eb5a70ba2f4d9b3cc3615511a5e9f2c97fa7fbfd1dee31ab96c` |
+| Size | 621,767 bytes |
+| APK SHA-256 | `847ff033040f76cdb030da1f8f3ea4193cf2a5d96340ed7841d94c242f1fd4a2` |
 | Signing certificate SHA-256 | `f44674dafd789f1ba0b9d47878821cd142ce6f306cc93979a375cb5ed2a302d2` |
 
 Android determines whether the app can start automatically after a crash,

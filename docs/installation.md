@@ -125,6 +125,8 @@ Once confirmed, a display requires that exact, unexpired certificate.
 Replacing it requires reconnecting the display and confirming the new
 fingerprint. For unattended certificate renewal use a certificate trusted
 by the device and a matching host name from the first connection.
+The date and time of the display must be right as well. A TV without a battery
+clock needs a time server that it can reach.
 
 **Reverse proxy.** Set `SIGNOX_BIND=127.0.0.1`, `SIGNOX_SECURE_COOKIES=true`
 and `SIGNOX_TRUST_PROXY=true`. The proxy has to set `X-Forwarded-For`, allow
@@ -163,8 +165,9 @@ interrupted rotations. Manual backups are never treated as abandoned staging.
 
 To check a snapshot without stopping the server or restoring data, substitute
 your backup name below. The command checks SQLite integrity, the expected
-schema and references, JPEG thumbnail headers, and sizes and SHA-256 hashes
-for media and the APK. Linked files are refused. Restore only trusted snapshots.
+schema and references, and sizes and SHA-256 hashes for media and the APK.
+A preview picture that is lost or damaged is left out; it does not make a
+backup fail. Linked files are refused. Restore only trusted snapshots.
 
 ```sh
 docker compose exec -T cms /signox-server verify-backup /backups/signox-20260101-030000
@@ -187,6 +190,12 @@ in the data volume. Keep it until you have checked the restored system. Without
 `--replace`, even leftover media without a database will stop the restore.
 Displays stay paired if they were paired at the time of the backup. All users
 have to sign in again.
+
+On a native installation, `media`, `thumbs`, `app` and `tmp` in the data
+directory may be links to directories on another disk. All four must be on one
+file system, because finished uploads are moved into place. Backups contain
+the files themselves. Restore refuses to replace links; restore into a new data
+directory instead.
 
 If a restore stops partway through the swap, leave `.signox-restore-pending`
 in place. The next start or restore rolls back the incomplete swap before
