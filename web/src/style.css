@@ -113,7 +113,7 @@ nav a[aria-current] { color: var(--ink); box-shadow: inset 0 -0.2rem 0 var(--ink
 .button:disabled, .button:disabled:hover { color: var(--soft); background: transparent; border-color: var(--line); cursor: not-allowed; }
 .button[aria-busy="true"] { cursor: progress; }
 .button:has(.icon) { padding: 0; width: 2.75rem; border-color: transparent; }
-.button:has(.icon):disabled { opacity: 0.45; }
+.button:has(.icon):disabled { border-color: transparent; opacity: 0.45; }
 .file { position: relative; overflow: hidden; }
 .file input { position: absolute; inset: 0; opacity: 0; cursor: pointer; font-size: 0; }
 .file:focus-within { outline: 3px solid var(--focus); outline-offset: 2px; }
@@ -141,7 +141,9 @@ input.toggle {
 input.toggle:checked { border-color: var(--action); background: radial-gradient(circle at center, var(--on-action) 0.45rem, transparent 0.5rem) 0.7rem center / 100% 100% no-repeat var(--action); }
 .note { margin-top: 0.3rem; font-size: 0.9375rem; color: var(--soft); }
 .note.bad { color: var(--bad); font-weight: 600; }
-.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 0 1rem; }
+/* Date fields have a fixed least width and stack where two do not fit. */
+.pair { display: flex; flex-wrap: wrap; gap: 0 1rem; }
+.pair > * { flex: 1 1 7rem; }
 fieldset { margin-bottom: 1.25rem; }
 .check { display: flex; align-items: center; gap: 0.6rem; min-height: 2.4rem; }
 fieldset .check { font-weight: 400; margin: 0; }
@@ -197,7 +199,7 @@ dialog::backdrop { background: rgb(6 10 12 / 0.7); }
 
 /* ---- The wall: every screen with its name strip, as in a control room ---- */
 .wall { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 23rem), 1fr)); gap: 1.5rem; }
-.monitor { display: flex; flex-direction: column; overflow: hidden; background: var(--sheet); border-radius: 8px; box-shadow: 0 0 0 1px var(--line); }
+.monitor { display: flex; flex-direction: column; overflow: hidden; color: var(--ink); background: var(--sheet); border-radius: 8px; box-shadow: 0 0 0 1px var(--line); }
 .monitor a { display: block; color: inherit; text-decoration: none; }
 .monitor a:focus-visible { outline: none; }
 .monitor:has(a:focus-visible) { outline: 3px solid var(--focus); outline-offset: 3px; }
@@ -245,8 +247,8 @@ dialog::backdrop { background: rgb(6 10 12 / 0.7); }
 .guide .screen { width: calc(100% - 8px); }
 .guide .screen.upright { width: auto; height: 5.6rem; justify-self: center; }
 .device .screen { border-width: 10px; }
-.device .screen.upright { height: min(34rem, 80vh); max-width: 100%; }
-.state { font-weight: 600; line-height: 1.35; }
+.device .screen.upright { width: min(100% - 20px, 19.125rem, 45vh); }
+.state { font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
 .state::before { content: ""; display: inline-block; width: 0.7em; height: 0.7em; margin-right: 0.45em; border-radius: 50%; background: currentColor; }
 .state.warn { color: var(--warn); }
 .state.warn::before { border-radius: 0; transform: rotate(45deg) scale(0.9); }

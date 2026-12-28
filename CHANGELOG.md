@@ -3,6 +3,18 @@
 This project follows [Semantic Versioning](https://semver.org). The device API
 stays compatible with players that are already installed.
 
+## Unreleased
+
+- Show displays as a wall of large pictures with their state and their next
+  24 hours. Displays with a problem come first. The timeline stays available
+  as a second view.
+- Follow the dark mode of the system. Show playlists as cards with their
+  pictures.
+- Make previews of new uploads sharper. Files that are already in the library
+  keep their preview until they are uploaded again.
+- Keep long error messages, upright displays and the dates of a schedule
+  inside the page on phones.
+
 ## [0.2.1](docs/release-0.2.1.md) – 2026-12-27
 
 - Protect cached playback across failed reads, interrupted upgrades and fatal

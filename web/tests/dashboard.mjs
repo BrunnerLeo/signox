@@ -353,6 +353,109 @@ test("a long name, error or playlist stays readable", { timeout: 30_000 },
     }
   }));
 
+test("a small phone shows the whole page and every date field", { timeout: 30_000 },
+  () => dashboard(async ({ page, base, post, button, field }) => {
+    await post("playlists", { name: "Doors", items: [] });
+    const pairing = await post("device/pairing", { model: "TV" });
+    const device = await post("devices/pair", { name: "Door", code: pairing.code });
+    await page.route("**/api/devices/" + device.id, async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...await response.json(), rotation: 90, online: true, last_seen_at: 1, status: {
+        app_version: "1", os_version: "14", playback: "playing", playlist_id: null, schedule_id: null, media_id: null,
+        cache_bytes: 0, free_bytes: 0, pending_bytes: 0, sync_error: "Cannot download https://example.org/" + "a".repeat(120),
+      } } });
+    });
+    for (const width of [320, 390]) {
+      await page.setViewportSize({ width, height: 812 });
+      await page.goto(base + "/#/displays/" + device.id);
+      await page.locator(".title .state.bad").waitFor();
+      const outside = await page.evaluate(() => [".title .state", ".device .screen"].filter((name) => {
+        const text = document.createRange();
+        const element = document.querySelector(name);
+        text.selectNodeContents(element);
+        return Math.max(text.getBoundingClientRect().right, element.getBoundingClientRect().right) > innerWidth;
+      }));
+      assert.deepEqual(outside, [], `outside the ${width}px page`);
+      await page.goto(base + "/#/schedules");
+      await button("New schedule").click();
+      for (const repeats of ["weekly", "once"]) {
+        await field("Repeats").selectOption(repeats);
+        const [content, visible] = await page.getByRole("dialog").evaluate((d) => [d.scrollWidth, d.clientWidth]);
+        assert.equal(content, visible, `${repeats} schedule scrolls sideways at ${width}px`);
+      }
+    }
+  }));
+
+test("a state colours its own line only, and a button that is off stays quiet", { timeout: 30_000 },
+  () => dashboard(async ({ page, base, post, button }) => {
+    await button("Upload files").setInputFiles(resolve(root, "testdata/media/poster.jpg"));
+    await page.getByText(/^1 file ·/).waitFor();
+    const [file] = await (await page.request.get(base + "/api/media")).json();
+    const playlist = await post("playlists", { name: "Morning", items: [{ media_id: file.id, duration_ms: 5000 }] });
+    await post("schedules", {
+      name: "Morning", playlist_id: playlist.id, priority: 10, all_devices: true, enabled: true,
+      rule: { kind: "weekly", days: [1, 2, 3, 4, 5, 6, 7], start_time: "09:00", end_time: "11:00" },
+    });
+    const pairing = await post("device/pairing", { model: "TV" });
+    await post("devices/pair", { name: "North", code: pairing.code });
+    await page.route("**/api/devices", async (route) => {
+      const response = await route.fetch();
+      const devices = await response.json();
+      Object.assign(devices[0], { online: true, in_sync: true, last_seen_at: 1, status: {
+        app_version: "1", os_version: "14", playback: "playing", playlist_id: null, schedule_id: null, media_id: null,
+        cache_bytes: 0, free_bytes: 0, pending_bytes: 0, sync_error: null,
+      } });
+      await route.fulfill({ response, json: devices });
+    });
+    await page.goto(base + "/#/displays");
+    await page.locator(".monitor.good").waitFor();
+    const nothing = page.locator(".monitor .band .none b").first();
+    await nothing.waitFor({ state: "attached" });
+    const [word, ink] = await nothing.evaluate((e) => [getComputedStyle(e).color, getComputedStyle(document.body).color]);
+    assert.equal(word, ink);
+    await page.goto(base + "/#/playlists/" + playlist.id);
+    const up = button("Move poster up");
+    await up.hover({ force: true });
+    assert.equal(await up.isDisabled(), true);
+    assert.equal(await up.evaluate((e) => e.matches(":hover")), true);
+    assert.equal(await up.evaluate((e) => getComputedStyle(e).borderTopColor), "rgba(0, 0, 0, 0)");
+  }));
+
+test("a preview is sharp on the wall and still small enough for the server", { timeout: 30_000 },
+  () => dashboard(async ({ page, base, button }) => {
+    // A plain picture, and one so detailed that its large preview exceeds 256 KB.
+    const draw = (detailed) => page.evaluate(async (detailed) => {
+      const canvas = document.createElement("canvas");
+      [canvas.width, canvas.height] = [1920, 1080];
+      const pen = canvas.getContext("2d");
+      let seed = 1;
+      const next = () => (seed = (seed * 16807) % 2147483647) % 256;
+      for (let y = 0; y < 1080; y += detailed ? 2 : 540) {
+        for (let x = 0; x < 1920; x += detailed ? 2 : 960) {
+          pen.fillStyle = `rgb(${next()} ${next()} ${next()})`;
+          pen.fillRect(x, y, 960, 540);
+        }
+      }
+      return canvas.toDataURL("image/jpeg", 0.5).split(",")[1];
+    }, detailed);
+    for (const [name, detailed] of [["plain", false], ["detailed", true]]) {
+      await button("Upload files").setInputFiles({ name: name + ".jpg", mimeType: "image/jpeg", buffer: Buffer.from(await draw(detailed), "base64") });
+      await page.getByRole("button", { name: new RegExp(name) }).waitFor();
+    }
+    await page.getByText(/^2 files ·/).waitFor();
+    const sizes = {};
+    for (const file of await (await page.request.get(base + "/api/media")).json()) {
+      sizes[file.name] = file.has_thumbnail && await page.evaluate(async (url) => {
+        const preview = new Image();
+        preview.src = url;
+        await preview.decode();
+        return preview.naturalWidth;
+      }, `/api/media/${file.id}/thumbnail`);
+    }
+    assert.equal(sizes["plain.jpg"], 960);
+    assert.ok(sizes["detailed.jpg"] >= 480 && sizes["detailed.jpg"] < 960, `detailed preview: ${sizes["detailed.jpg"]}`);
+  }));
+
 test("activity navigation cannot reuse an old cursor while a page is loading", { timeout: 30_000 },
   () => dashboard(async ({ page, post, button }) => {
     for (let i = 0; i < 51; i++) await post("playlists", { name: "List " + i });
