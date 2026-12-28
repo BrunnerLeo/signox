@@ -163,7 +163,10 @@ function send(job: Job): Promise<Media & { converted?: boolean }> {
   });
 }
 
-const THUMB_SIZE = 480;
+// Sharp on the wall. A detailed picture gets a smaller preview, because the
+// server refuses more than 256 KB.
+const THUMB_SIZES = [960, 640, 480];
+const MAX_THUMB_BYTES = 256 * 1024;
 
 async function makeThumbnail(file: File | string): Promise<Blob | null> {
   const url = typeof file === "string" ? file : URL.createObjectURL(file);
@@ -186,12 +189,17 @@ async function makeThumbnail(file: File | string): Promise<Blob | null> {
       source = video;
       size = [video.videoWidth, video.videoHeight];
     }
-    const scale = Math.min(1, THUMB_SIZE / Math.max(...size));
     const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.round(size[0] * scale));
-    canvas.height = Math.max(1, Math.round(size[1] * scale));
-    canvas.getContext("2d")!.drawImage(source, 0, 0, canvas.width, canvas.height);
-    return await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.8));
+    let preview: Blob | null = null;
+    for (const longest of THUMB_SIZES) {
+      const scale = Math.min(1, longest / Math.max(...size));
+      canvas.width = Math.max(1, Math.round(size[0] * scale));
+      canvas.height = Math.max(1, Math.round(size[1] * scale));
+      canvas.getContext("2d")!.drawImage(source, 0, 0, canvas.width, canvas.height);
+      preview = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.8));
+      if (preview && preview.size <= MAX_THUMB_BYTES) break;
+    }
+    return preview;
   } finally {
     if (video) {
       video.removeAttribute("src");
