@@ -153,9 +153,20 @@ test("responsive dashboard, accessible controls, uploads, concurrent edits and a
     const requests = [];
     page.on("request", (r) => requests.push(new URL(r.url()).pathname));
     await page.getByRole("link", { name: "Displays", exact: true }).click();
-    await page.locator(".guide .plan").nth(1).waitFor();
+    await page.locator(".wall .plan").nth(1).waitFor();
     await checkControls(page, "displays");
-    await checkWidth(page, 375);
+    for (const width of [320, 375, 768, 1280]) await checkWidth(page, width);
+
+    // The chosen view survives a reload, and both views name every display.
+    await page.getByRole("radio", { name: "Timeline" }).check();
+    await page.locator(".guide .plan").nth(1).waitFor();
+    await checkControls(page, "displays as a timeline");
+    for (const width of [320, 1280]) await checkWidth(page, width);
+    requests.length = 0;
+    await page.reload();
+    await page.locator(".guide .plan").nth(1).waitFor();
+    await page.getByRole("radio", { name: "Wall" }).check();
+    await page.locator(".wall .plan").nth(1).waitFor();
     const refresh = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/devices");
     await page.clock.fastForward(11_000);
     await refresh;
@@ -295,6 +306,50 @@ test("a slow display poll can finish, report an error and recover on the next ti
       await stale.waitFor({ state: "hidden" });
     } finally {
       stalled.resolve();
+    }
+  }));
+
+test("a long name, error or playlist stays readable", { timeout: 30_000 },
+  () => dashboard(async ({ page, base, post, button }) => {
+    await button("Upload files").setInputFiles(resolve(root, "testdata/media/poster.jpg"));
+    await page.getByText(/^1 file ·/).waitFor();
+    const [file] = await (await page.request.get(base + "/api/media")).json();
+    const items = Array.from({ length: 10 }, () => ({ media_id: file.id, duration_ms: 5000 }));
+    const playlist = await post("playlists", { name: "Ten pictures", items });
+    await post("schedules", {
+      name: "Autumn promotion for the ground floor and the car park, valid until further notice",
+      playlist_id: playlist.id, priority: 10, all_devices: true, enabled: true,
+      rule: { kind: "weekly", days: [1, 2, 3, 4, 5, 6, 7], start_time: "09:00", end_time: "11:00" },
+    });
+    const pairing = await post("device/pairing", { model: "TV" });
+    const device = await post("devices/pair", { name: "North", code: pairing.code });
+    await page.route("**/api/devices", async (route) => {
+      const response = await route.fetch();
+      const devices = await response.json();
+      Object.assign(devices[0], { online: true, last_seen_at: 1, status: {
+        app_version: "1", os_version: "14", playback: "playing", playlist_id: null, schedule_id: null, media_id: null,
+        cache_bytes: 0, free_bytes: 0, pending_bytes: 0, sync_error: "Cannot download https://example.org/" + "a".repeat(120),
+      } });
+      await route.fulfill({ response, json: devices });
+    });
+    const inside = (inner, outer) => page.locator(inner).first().evaluate((e, outer) => {
+      const text = document.createRange();
+      text.selectNodeContents(e);
+      const [a, b] = [text.getBoundingClientRect(), e.closest(outer).getBoundingClientRect()];
+      return a.width > 0 && a.left >= b.left && a.right <= b.right;
+    }, outer);
+    for (const width of [320, 1280]) {
+      await page.setViewportSize({ width, height: 812 });
+      await page.goto(base + "/#/displays");
+      await page.locator(".nameplate .state.bad").waitFor();
+      assert.ok(await inside(".nameplate .state", ".monitor"), `error is cut off at ${width}px`);
+      await page.goto(base + "/#/playlists");
+      await page.getByText("more", { exact: false }).waitFor({ state: "attached" });
+      assert.ok(await inside(".film > span:not(.thumb)", ".playlists li"), `count is hidden at ${width}px`);
+      await page.goto(base + "/#/displays/" + device.id);
+      await page.locator(".plan-list strong").first().waitFor({ state: "attached" });
+      const narrowest = await page.locator(".plan-list strong").evaluateAll((l) => Math.min(...l.map((e) => e.getBoundingClientRect().width)));
+      assert.ok(narrowest > 60, `playlist name has ${narrowest}px at ${width}px`);
     }
   }));
 

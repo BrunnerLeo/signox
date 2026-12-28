@@ -13,7 +13,7 @@ export function Schedules() {
   return (
     <>
       <div class="title">
-        <h1 class="unseen">Schedules</h1>
+        <h1>Schedules</h1>
         <p>{loaded.data && loaded.data.schedules.length > 1 && "Where schedules overlap, the upper one is shown. Raise its priority to move a schedule up."}</p>
         <Button kind="primary" disabled={!loaded.data?.playlists.length} onClick={() => setEditing("new")}>
           New schedule
@@ -33,7 +33,7 @@ export function Schedules() {
                 <p>Displays repeat their default playlist until a schedule replaces it for a certain time.</p>
               </Empty>
             ) : (
-              <div class="week-guide">
+              <div class="week-guide sheet">
                 <WeekAxis />
                 <ul>
                   {schedules.map((s) => (

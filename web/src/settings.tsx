@@ -14,7 +14,9 @@ export function SettingsPage({ username }: { username: string }) {
 
   return (
     <>
-      <h1 class="unseen">Settings</h1>
+      <div class="title">
+        <h1>Settings</h1>
+      </div>
       <Await of={loaded}>
         {({ settings, playlists, overview: o }) => (
           <div class="settings">
@@ -22,7 +24,7 @@ export function SettingsPage({ username }: { username: string }) {
             <Updates />
             <Password />
             <Accounts />
-            <section>
+            <section class="sheet">
               <h2>Server</h2>
               <dl>
                 <dt>Library</dt>
@@ -87,7 +89,7 @@ function Defaults({ settings, playlists, onSaved }: SettingsForm & { playlists: 
     toast("Settings saved. Displays are updating.");
   });
   return (
-    <section>
+    <section class="sheet">
       <h2>Defaults for displays</h2>
       <form onSubmit={form.onSubmit}>
         <Field label="Playlist" hint="Shown when a display has no own default and no schedule is active." error={form.errorFor("default_playlist_id")}>
@@ -157,7 +159,7 @@ function Alerts({ settings, onSaved }: SettingsForm) {
     setTesting(false);
   };
   return (
-    <section>
+    <section class="sheet">
       <h2>Alerts</h2>
       <form onSubmit={form.onSubmit}>
         <Field
@@ -194,7 +196,7 @@ function Updates() {
   const [upload, setUpload] = useState<{ file: File; previous: PlayerApp | null } | null>(null);
   const [question, ask] = useState<Question | null>(null);
   return (
-    <section>
+    <section class="sheet">
       <h2>App on the displays</h2>
       <p class="quiet">
         Choose a player APK signed with the same key as the installed app. Test it on one display first.
@@ -356,7 +358,7 @@ function Password() {
     toast("Password changed. Other sessions were signed out.");
   });
   return (
-    <section>
+    <section class="sheet">
       <h2>Password</h2>
       <form onSubmit={form.onSubmit}>
         <Field label="Current password" error={form.errorFor("current_password")}>
@@ -382,7 +384,7 @@ function Sessions({ username }: { username: string }) {
   const sessions = useLoad(api.session, [], 30_000);
   const [confirm, setConfirm] = useState(false);
   return (
-    <section>
+    <section class="sheet">
       <h2>Sessions</h2>
       <p>You are signed in as {username}.</p>
       <Await of={sessions}>

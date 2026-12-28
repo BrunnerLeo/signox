@@ -8,6 +8,7 @@ import { Await, Button, Confirm, Dialog, Empty, Field, Problem, type Question, T
 
 const REFRESH = 10_000;
 const MAX_SKEW = 60_000;
+const VIEW_KEY = "signox-displays";
 
 type Tone = "good" | "warn" | "bad" | "quiet";
 
@@ -28,6 +29,12 @@ export function condition(d: Device): [Tone, string] {
   return ["good", "Playing"];
 }
 
+/** What needs attention is seen without scrolling. */
+export function problemsFirst(devices: Device[]): Device[] {
+  const calm = (d: Device) => Number(condition(d)[0] !== "bad");
+  return [...devices].sort((a, b) => calm(a) - calm(b));
+}
+
 function Screen({ device: d }: { device: Device }) {
   const playing = d.online && d.status?.playback === "playing";
   return (
@@ -39,6 +46,41 @@ function Screen({ device: d }: { device: Device }) {
 
 function planKey(device: Device) {
   return [device.id, device.timezone, device.default_playlist_id, device.expected_schedule_id, device.expected_playlist_id];
+}
+
+type View = "wall" | "timeline";
+
+/** The chosen view stays in this browser. Storage can be blocked. */
+function useView(): [View, (view: View) => void] {
+  const [view, setView] = useState<View>(() => {
+    try {
+      return localStorage.getItem(VIEW_KEY) === "timeline" ? "timeline" : "wall";
+    } catch {
+      return "wall";
+    }
+  });
+  return [view, (next) => {
+    setView(next);
+    try {
+      localStorage.setItem(VIEW_KEY, next);
+    } catch {
+      // The choice then lasts until the page is closed.
+    }
+  }];
+}
+
+function ViewSwitch({ view, onChange }: { view: View; onChange: (view: View) => void }) {
+  return (
+    <fieldset class="segments">
+      <legend class="unseen">View</legend>
+      {([["wall", "Wall"], ["timeline", "Timeline"]] as const).map(([key, label]) => (
+        <label key={key}>
+          <input type="radio" name="view" checked={view === key} onChange={() => onChange(key)} />
+          <span>{label}</span>
+        </label>
+      ))}
+    </fieldset>
+  );
 }
 
 export function Devices() {
@@ -58,14 +100,16 @@ export function Devices() {
   );
   const plansKey = loaded.data?.devices.length ? JSON.stringify(loaded.data.devices.map(planKey)) : "";
   const plans = useLoad<Record<number, Timeline>>(async () => plansKey ? api.timelines() : {}, [plansKey], 60_000);
+  const [view, setView] = useView();
   const [pairing, setPairing] = useState(false);
   const [grouping, setGrouping] = useState(false);
   return (
     <>
       <div class="title">
-        <h1 class="unseen">Displays</h1>
+        <h1>Displays</h1>
         <p>{loaded.data && summary(loaded.data.devices)}</p>
         <div class="actions">
+          {loaded.data && loaded.data.devices.length > 0 && <ViewSwitch view={view} onChange={setView} />}
           {loaded.data && loaded.data.devices.length > 0 && <Button onClick={() => setGrouping(true)}>Groups</Button>}
           <Button kind="primary" onClick={() => setPairing(true)}>
             Pair display
@@ -76,8 +120,17 @@ export function Devices() {
         {({ devices, playlists, mediaCount, settings, now }) =>
           devices.length === 0 ? (
             <FirstSteps media={mediaCount} playlists={playlists.length} />
+          ) : view === "wall" ? (
+            <>
+              {plans.error && <Problem>{plans.error} The schedule preview may be out of date.</Problem>}
+              <ul class="wall">
+                {problemsFirst(devices).map((d) => (
+                  <Monitor key={d.id} device={d} playlists={playlists} timeline={plans.data?.[d.id]} />
+                ))}
+              </ul>
+            </>
           ) : (
-            <div class="guide">
+            <div class="guide sheet">
               {plans.error && <Problem>{plans.error} The schedule preview may be out of date.</Problem>}
               <HourAxis start={plans.data?.[devices[0]!.id]?.segments[0]?.start_ms ?? now} hours={24} zone={settings.timezone} step={3} />
               <ul>
@@ -106,6 +159,23 @@ export function Devices() {
         <GroupsDialog groups={loaded.data.groups} devices={loaded.data.devices} onClose={() => setGrouping(false)} onChanged={loaded.reload} />
       )}
     </>
+  );
+}
+
+/** One screen of the wall. The strip below it carries its name and turns red with a problem. */
+function Monitor({ device: d, playlists, timeline }: { device: Device; playlists: PlaylistSummary[]; timeline: Timeline | undefined }) {
+  const [tone, text] = condition(d);
+  return (
+    <li class={`monitor ${tone}`}>
+      <a href={`#/displays/${d.id}`}>
+        <Screen device={d} />
+        <span class="nameplate">
+          <strong>{d.name}</strong>
+          <span class={`state ${tone}`}>{text}</span>
+        </span>
+      </a>
+      <Plan device={d} playlists={playlists} timeline={timeline} axis />
+    </li>
   );
 }
 
@@ -148,8 +218,8 @@ function FirstSteps({ media, playlists }: { media: number; playlists: number }) 
 }
 
 /** The next hours of a display. */
-function Plan({ device, playlists, schedules, timeline, hours = 24 }: {
-  device: Device; playlists: PlaylistSummary[]; schedules?: Schedule[]; timeline: Timeline | undefined; hours?: number;
+function Plan({ device, playlists, schedules, timeline, hours = 24, axis }: {
+  device: Device; playlists: PlaylistSummary[]; schedules?: Schedule[]; timeline: Timeline | undefined; hours?: number; axis?: boolean;
 }) {
   if (!timeline) return null;
   const { segments, timezone } = timeline;
@@ -159,8 +229,8 @@ function Plan({ device, playlists, schedules, timeline, hours = 24 }: {
   const next = segments.find((s) => s.playlist_id !== first.playlist_id);
   return (
     <div class="plan">
-      {schedules && <HourAxis start={first.start_ms} hours={hours} zone={timezone} step={6} />}
       <Band segments={segments} nameOf={nameOf} />
+      {(schedules || axis) && <HourAxis start={first.start_ms} hours={hours} zone={timezone} step={6} />}
       {schedules ? (
         <ul class="plan-list">
           {segments.map((s) => (
@@ -270,22 +340,26 @@ export function DevicePage({ id }: { id: number }) {
               <div class="device">
                 <div>
                   <Screen device={d} />
-                  <h2>Next 48 hours</h2>
-                  {plan.error && <Problem>{plan.error} The schedule preview may be out of date.</Problem>}
-                  <Plan device={d} playlists={playlists} schedules={schedules} timeline={plan.data ?? undefined} hours={48} />
-                  <h2>Messages from the display</h2>
-                  {events.length === 0 ? (
-                    <p class="quiet">The display has reported no problems.</p>
-                  ) : (
-                    <ul class="events">
-                      {events.slice(0, 20).map((e) => (
-                        <li key={e.id}>
-                          <time dateTime={new Date(e.at).toISOString()}>{clock(e.at, d.timezone ?? settings.timezone, true)}</time>
-                          {e.message}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
+                  <section class="sheet">
+                    <h2>Next 48 hours</h2>
+                    {plan.error && <Problem>{plan.error} The schedule preview may be out of date.</Problem>}
+                    <Plan device={d} playlists={playlists} schedules={schedules} timeline={plan.data ?? undefined} hours={48} />
+                  </section>
+                  <section class="sheet">
+                    <h2>Messages from the display</h2>
+                    {events.length === 0 ? (
+                      <p class="quiet">The display has reported no problems.</p>
+                    ) : (
+                      <ul class="events">
+                        {events.slice(0, 20).map((e) => (
+                          <li key={e.id}>
+                            <time dateTime={new Date(e.at).toISOString()}>{clock(e.at, d.timezone ?? settings.timezone, true)}</time>
+                            {e.message}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </section>
                 </div>
                 <div>
                   <DeviceForm
@@ -295,7 +369,7 @@ export function DevicePage({ id }: { id: number }) {
                     settings={settings}
                     onSaved={loaded.reload}
                   />
-                  <section>
+                  <section class="sheet">
                     <h2>Player</h2>
                     <dl>
                       <dt>Device</dt>
@@ -318,7 +392,7 @@ export function DevicePage({ id }: { id: number }) {
                       )}
                     </dl>
                   </section>
-                  <section class="danger-zone">
+                  <section class="sheet">
                     <h2>Pairing</h2>
                     <div class="actions">
                       <Button onClick={() => setPairing(true)}>Replace player</Button>
@@ -402,7 +476,7 @@ function DeviceForm({ device: d, playlists, settings, onSaved }: FormProps) {
   });
   const common = playlists.find((p) => p.id === settings.default_playlist_id)?.name ?? "none";
   return (
-    <section>
+    <section class="sheet">
       <h2>Content and settings</h2>
       <form onSubmit={form.onSubmit}>
         <Field label="Default playlist" hint="Repeats whenever no schedule is active." error={form.errorFor("default_playlist_id")}>

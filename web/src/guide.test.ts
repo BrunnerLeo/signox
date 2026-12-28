@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { Rule } from "./api";
-import { changes, hourTicks, weekSpans } from "./guide";
+import { axisTicks, changes, hourTicks, weekSpans } from "./guide";
 
 const weekly = (days: number[], start_time: string, end_time: string): Rule => ({
   kind: "weekly",
@@ -27,6 +27,14 @@ test("hour ticks follow the zone, also with a half-hour offset", () => {
   const labels = (zone: string) => hourTicks(start, start + 6 * 3_600_000, zone, 3).map((t) => t.label);
   expect(labels("UTC")).toEqual(["03:00", "06:00"]);
   expect(labels("Asia/Kolkata")).toEqual(["09:00", "12:00"]);
+});
+
+test("the first mark leaves room for the current time on a small phone", () => {
+  // The axis of a card is 264 px wide at 320 px, and the time about 42 px.
+  const first = (minutes: number) => axisTicks(Date.UTC(2026, 0, 5, 14, minutes), 24, "UTC", 6)[0]!;
+  expect(first(45).label).toBe("00:00");
+  expect(first(45).at * 264).toBeGreaterThan(46);
+  expect(axisTicks(Date.UTC(2026, 0, 5, 13, 0), 24, "UTC", 6)[0]!.label).toBe("18:00");
 });
 
 test("coming changes as a sentence", () => {
