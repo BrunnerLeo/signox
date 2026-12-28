@@ -7,7 +7,7 @@ export function Accounts() {
   const [dialog, setDialog] = useState<"add" | "history" | Administrator | null>(null);
   const close = () => setDialog(null);
   return (
-    <section>
+    <section class="sheet">
       <h2>Administrators</h2>
       <p class="quiet">Give each operator a separate sign-in. Every administrator can manage all displays, content and other accounts.</p>
       <Await of={admins}>

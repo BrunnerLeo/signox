@@ -53,9 +53,12 @@ of Android Studio works) and `ANDROID_HOME`.
   keystores.
 - The Content Security Policy forbids inline scripts, inline style attributes in
   HTML and foreign origins.
-- **Design of the dashboard**: neutral grey ground, white only for what can be
-  edited, black only for screens. The eight hues mean playlists and nothing
-  else. A state has a word and a shape, not only a colour.
+- **Design of the dashboard**: a quiet grey ground with content on sheets
+  (`.sheet`), black only for screens and the name strip below them. The strip
+  turns red when a display has a problem; only error messages share that red.
+  The eight hues mean playlists and nothing else. A state has a word and a
+  shape, not only a colour. Take colours from the variables at the top of
+  `style.css` and check light, dark and high-contrast mode.
 - Text in the interface: sentence case, active, says what to do next.
 - A bug fix comes with a test that fails without it.
 - Commits follow Conventional Commits.

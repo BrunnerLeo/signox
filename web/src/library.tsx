@@ -150,7 +150,7 @@ export function Library() {
       }}
     >
       <div class="title">
-        <h1 class="unseen">Library</h1>
+        <h1>Library</h1>
         <p>{media.data && media.data.length > 0 && "Drop files anywhere on this page to upload them."}</p>
         <UploadButton />
       </div>

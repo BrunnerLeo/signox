@@ -23,6 +23,13 @@ export function hourTicks(start: number, end: number, zone: string, step: number
   return ticks;
 }
 
+/** The marks of an axis that starts with the current time. */
+export function axisTicks(start: number, hours: number, zone: string, step: number) {
+  // The first mark would touch the time. The axis with few marks is narrow.
+  const from = step < 6 ? 0.13 : 0.18;
+  return hourTicks(start, start + hours * HOUR, zone, step).filter((t) => t.at > from && t.at < 0.95);
+}
+
 const minutes = (time: string) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
 
 /** Where a weekly rule is active between Monday 00:00 and Sunday 24:00. */
@@ -68,14 +75,11 @@ export function HourAxis({ start, hours, zone, step }: { start: number; hours: n
   return (
     <div class="axis" aria-hidden="true">
       <span class="now">{zonedTime(start, zone)}</span>
-      {hourTicks(start, start + hours * HOUR, zone, step)
-        // The first one would touch the current time.
-        .filter((t) => t.at > 0.13 && t.at < 0.95)
-        .map((t) => (
-          <span key={t.at} class="tick" style={{ left: percent(t.at) }}>
-            {t.label.slice(0, 2)}
-          </span>
-        ))}
+      {axisTicks(start, hours, zone, step).map((t) => (
+        <span key={t.at} class="tick" style={{ left: percent(t.at) }}>
+          {t.label.slice(0, 2)}
+        </span>
+      ))}
     </div>
   );
 }

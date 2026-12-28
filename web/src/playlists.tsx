@@ -15,8 +15,8 @@ export function Playlists() {
   return (
     <>
       <div class="title">
-        <h1 class="unseen">Playlists</h1>
-        <p>{playlists.data && playlists.data.length > 0 && "Each playlist has its own colour in the guide and in schedules."}</p>
+        <h1>Playlists</h1>
+        <p>{playlists.data && playlists.data.length > 0 && "Each playlist keeps its colour on displays and in schedules."}</p>
         <Button kind="primary" onClick={() => setCreating(true)}>
           New playlist
         </Button>
@@ -174,7 +174,7 @@ function Editor({ playlist, media, onSaved }: { playlist: Playlist; media: Media
               </span>
             ))}
           </div>
-          <ol class="items">
+          <ol class="items sheet">
             {rows.map((row, index) => {
               const m = byId.get(row.media_id);
               const label = m ? fileLabel(m.name) : "Deleted file";
