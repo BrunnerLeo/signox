@@ -10,7 +10,7 @@ RUN npm test && npm run build
 
 # ---- Server ----------------------------------------------------------------
 # musl gives one static binary, so the final image needs no operating system.
-FROM rust:1-alpine@sha256:1906bb6dd3d6de828a5b0707f06fb35c1f1de4e79c3bceb0193df54e7caa6d32 AS server
+FROM rust:1-alpine@sha256:8d4d01b8a90fa378730b35ca7a07c6dae02c95a3b4ca5e4905807206f26ae997 AS server
 RUN apk add --no-cache musl-dev gcc make
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
